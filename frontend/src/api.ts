@@ -1,0 +1,94 @@
+import { Call, Events, Window } from '@wailsio/runtime';
+import type {
+  AppSnapshot,
+  PermissionPreset,
+  RuntimeStatus,
+  SettingsDTO,
+  SetupProgressEvent,
+} from './types';
+
+const SERVICE = 'github.com/local/warplink/internal/app.WarpLinkService';
+
+function isInsideWails(): boolean {
+  return typeof window !== 'undefined' && (window.location.hostname === 'wails.localhost' || Boolean((window as unknown as { _wails?: unknown })._wails));
+}
+
+export function hasWailsRuntime(): boolean {
+  return isInsideWails();
+}
+
+async function call<T>(method: string, ...args: unknown[]): Promise<T> {
+  return (await Call.ByName(`${SERVICE}.${method}`, ...args)) as T;
+}
+
+export const WindowControls = {
+  minimize: () => {
+    try {
+      Window.Minimise();
+    } catch {
+      /* preview mode */
+    }
+  },
+  toggleMaximize: () => {
+    try {
+      Window.ToggleMaximise();
+    } catch {
+      /* preview mode */
+    }
+  },
+  close: () => {
+    try {
+      Window.Close();
+    } catch {
+      /* preview mode */
+    }
+  },
+};
+
+export const AppAPI = {
+  getSnapshot: () => call<AppSnapshot>('GetSnapshot'),
+  reconnectServer: () => call<void>('ReconnectServer'),
+  testServerPing: (url: string) => call<number>('TestServerPing', url),
+
+  // Host controls
+  startLocalServer: () => call<string>('StartLocalServer'),
+  stopLocalServer: () => call<void>('StopLocalServer'),
+  startHosting: () => call<void>('StartHosting'),
+  stopHosting: () => call<void>('StopHosting'),
+  createRoom: (preset: PermissionPreset, appName: string) =>
+    call<string>('CreateRoom', preset, appName),
+  closeRoom: () => call<void>('CloseRoom'),
+  kickGuest: (sessionId: number) => call<void>('KickGuest', sessionId),
+
+  // Client controls
+  connectPersonalHost: (deviceId: string) => call<void>('ConnectPersonalHost', deviceId),
+  joinRoom: (roomCode: string) => call<void>('JoinRoom', roomCode),
+  disconnectClient: () => call<void>('DisconnectClient'),
+
+  // Setup & runtime
+  refreshRuntime: () => call<RuntimeStatus>('RefreshRuntime'),
+  installMoonlight: () => call<string>('InstallMoonlight'),
+  installSunshinePortable: () => call<string>('InstallSunshinePortable'),
+  installApollo: () => call<string>('InstallApollo'),
+
+  // Settings
+  getSettings: () => call<SettingsDTO>('GetSettings'),
+  saveSettings: (s: SettingsDTO) => call<SettingsDTO>('SaveSettings', s),
+  regenerateOwnerToken: () => call<string>('RegenerateOwnerToken'),
+};
+
+export function onEvent<T>(event: string, cb: (data: T) => void): () => void {
+  try {
+    return Events.On(event, (ev) => {
+      const raw = ev?.data;
+      const payload = Array.isArray(raw) ? raw[0] : raw;
+      cb(payload as T);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+export function onSetupProgress(cb: (ev: SetupProgressEvent) => void): () => void {
+  return onEvent<SetupProgressEvent>('setup:progress', cb);
+}

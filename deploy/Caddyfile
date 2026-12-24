@@ -1,0 +1,3 @@
+{$WARPLINK_DOMAIN} {
+    reverse_proxy warplink-server:8080
+}

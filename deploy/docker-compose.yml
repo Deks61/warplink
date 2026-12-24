@@ -1,0 +1,38 @@
+services:
+  warplink-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: warplink-server
+    restart: unless-stopped
+    environment:
+      WARPLINK_HTTP_ADDR: ":8080"
+      WARPLINK_UDP_ADDR: ":51820"
+      WARPLINK_PUBLIC_HOST: "${WARPLINK_PUBLIC_HOST:?Set WARPLINK_PUBLIC_HOST to your domain or VPS IP}"
+      WARPLINK_PUBLIC_UDP_PORT: "51820"
+      WARPLINK_PUBLIC_SCHEME: "wss"
+      WARPLINK_AUTH_SECRET: "${WARPLINK_AUTH_SECRET:-change-me-to-a-random-hex-secret}"
+    ports:
+      - "51820:51820/udp"
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: warplink-caddy
+    restart: unless-stopped
+    depends_on:
+      - warplink-server
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      WARPLINK_DOMAIN: "${WARPLINK_PUBLIC_HOST:?Set WARPLINK_PUBLIC_HOST}"
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,128 @@
+export type PermissionPreset = 'view_only' | 'coop_gamepad' | 'full_control';
+
+export type RouteMode = 'connecting' | 'p2p_direct' | 'udp_relay' | 'wss_relay' | 'offline';
+
+export interface HostInfo {
+  device_id: string;
+  device_name: string;
+  gpu?: string;
+  online: boolean;
+  host_ready: boolean;
+  host_base_port: number;
+  engine_name?: string;
+}
+
+export interface GuestInfo {
+  session_id: number;
+  client_id: string;
+  client_name: string;
+  preset: PermissionPreset;
+  route_mode: RouteMode;
+  rtt_ms: number;
+  tx_mbps: number;
+  rx_mbps: number;
+  paired: boolean;
+  client_uuid?: string;
+}
+
+export interface RoomState {
+  active: boolean;
+  room_code: string;
+  invite_string: string;
+  preset: PermissionPreset;
+  expires_at: number;
+  guests: GuestInfo[];
+}
+
+export interface LocalServerStatus {
+  running: boolean;
+  public_ip: string;
+  is_radmin: boolean;
+  share_url: string;
+  error?: string;
+}
+
+export interface ClientSessionState {
+  active: boolean;
+  session_id: number;
+  stage: 'idle' | 'connecting_tunnel' | 'pairing' | 'streaming' | 'error';
+  host_name: string;
+  room_code?: string;
+  local_proxy_ip: string;
+  route_mode: RouteMode;
+  rtt_ms: number;
+  tx_mbps: number;
+  rx_mbps: number;
+  error?: string;
+}
+
+export interface RuntimeStatus {
+  moonlight_installed: boolean;
+  moonlight_path: string;
+  apollo_installed: boolean;
+  apollo_path: string;
+  sunshine_installed: boolean;
+  sunshine_path: string;
+  active_host_engine: string;
+  active_host_path: string;
+  vigembus_installed: boolean;
+  sudovda_installed: boolean;
+  runtime_dir: string;
+}
+
+export interface StreamPreset {
+  resolution: string;
+  fps: number;
+  bitrate_kbps: number;
+  video_codec: string;
+  display_mode: string;
+  audio_config: string;
+  multi_controller: boolean;
+  performance_overlay: boolean;
+  absolute_mouse: boolean;
+  hdr: boolean;
+}
+
+export interface SettingsDTO {
+  device_id: string;
+  device_name: string;
+  owner_token: string;
+  server_url: string;
+  host_base_port: number;
+  host_engine_mode: string;
+  host_app_name: string;
+  prefer_relay: boolean;
+  stream: StreamPreset;
+}
+
+export interface ServerStatus {
+  connected: boolean;
+  server_url: string;
+  ping_ms: number;
+  error?: string;
+}
+
+export interface SetupProgressEvent {
+  component: string;
+  percent: number;
+  message: string;
+}
+
+export interface LogEntry {
+  ts: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface AppSnapshot {
+  server: ServerStatus;
+  local_server: LocalServerStatus;
+  hosting: boolean;
+  host_engine: string;
+  host_error?: string;
+  my_hosts: HostInfo[];
+  room: RoomState;
+  client: ClientSessionState;
+  runtime: RuntimeStatus;
+  settings: SettingsDTO;
+}

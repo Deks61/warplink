@@ -1,0 +1,162 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/local/warplink/internal/auth"
+	"github.com/local/warplink/internal/protocol"
+)
+
+func TestApolloClientAndConfig(t *testing.T) {
+	var (
+		gotAuthUser string
+		gotAuthPass string
+		gotPin      string
+		gotName     string
+		unpaired    string
+		appliedPerm uint32
+	)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		gotAuthUser, gotAuthPass = u, p
+		if !ok || u != "warplink" || p != "secret123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/pin":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotPin = body["pin"]
+			gotName = body["name"]
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"named_certs": []map[string]any{
+					{"uuid": "u-1", "name": "FriendPC", "perm": ApolloPermView | ApolloPermList},
+				},
+			})
+		case "/api/clients/update":
+			var body struct {
+				UUID string `json:"uuid"`
+				Perm uint32 `json:"perm"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			appliedPerm = body.Perm
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/unpair":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			unpaired = body["uuid"]
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	parsed, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+	cli := NewApolloClient(port-1, "warplink", "secret123")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := cli.WaitReady(ctx, 2*time.Second); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+	if err := cli.SubmitPIN(ctx, "4821", "FriendPC"); err != nil {
+		t.Fatalf("SubmitPIN: %v", err)
+	}
+	if gotPin != "4821" || gotName != "FriendPC" || gotAuthUser != "warplink" || gotAuthPass != "secret123" {
+		t.Fatalf("unexpected pin call: pin=%s name=%s user=%s pass=%s", gotPin, gotName, gotAuthUser, gotAuthPass)
+	}
+
+	clients, err := cli.ListClients(ctx)
+	if err != nil || len(clients) != 1 || clients[0].UUID != "u-1" {
+		t.Fatalf("ListClients: %+v err=%v", clients, err)
+	}
+
+	applied, err := cli.ApplyPermissions(ctx, "u-1", protocol.PermCoopGamepad)
+	if err != nil || !applied {
+		t.Fatalf("ApplyPermissions: applied=%v err=%v", applied, err)
+	}
+	wantMask := ApolloPermList | ApolloPermView | ApolloPermInputController
+	if appliedPerm != wantMask {
+		t.Fatalf("perm mismatch: got %#x want %#x", appliedPerm, wantMask)
+	}
+
+	if err := cli.UnpairClient(ctx, "u-1"); err != nil || unpaired != "u-1" {
+		t.Fatalf("UnpairClient: unpaired=%s err=%v", unpaired, err)
+	}
+
+	// Config generation check.
+	conf := GenerateSunshineConfig(HostConfigOptions{
+		BasePort: 48100,
+		HostDir:  `C:\WarpLink\host`,
+	})
+	for _, want := range []string{"port = 48100", "packetsize = 1200", "origin_web_ui_allowed = pc", "upnp = disabled"} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("config missing %q:\n%s", want, conf)
+		}
+	}
+}
+
+func TestMoonlightArgsAndPortableDir(t *testing.T) {
+	tmp := t.TempDir()
+	r := NewMoonlightRunner(tmp)
+	if err := r.EnsurePortableMarker(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "portable.dat")); err != nil {
+		t.Fatalf("portable.dat missing: %v", err)
+	}
+
+	cmd, err := r.NewPairCmd(context.Background(), "127.0.0.2", 48100, "4821")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != tmp {
+		t.Fatalf("cmd.Dir must equal runtimeDir %q, got %q", tmp, cmd.Dir)
+	}
+	gotPair := strings.Join(cmd.Args[1:], " ")
+	if gotPair != "pair 127.0.0.2:48100 --pin 4821" {
+		t.Fatalf("unexpected pair args: %s", gotPair)
+	}
+
+	if _, err := BuildPairArgs("127.0.0.2", 47989, "12a4"); err == nil {
+		t.Fatal("expected non-digit pin error")
+	}
+
+	sargs := BuildStreamArgs(StreamOptions{
+		HostAddr: "127.0.0.2",
+		BasePort: 48100,
+		AppName:  "Desktop",
+		Preset: auth.StreamPreset{
+			Resolution:      "1920x1080",
+			FPS:             120,
+			BitrateKbps:     40000,
+			VideoCodec:      "HEVC",
+			DisplayMode:     "borderless",
+			AudioConfig:     "stereo",
+			MultiController: true,
+		},
+	})
+	joined := strings.Join(sargs, " ")
+	for _, want := range []string{"stream", "--1080", "--fps 120", "--bitrate 40000", "--video-codec HEVC", "--packet-size 1200", "--quit-after", "--multi-controller", "127.0.0.2:48100 Desktop"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("stream args missing %q: %s", want, joined)
+		}
+	}
+}

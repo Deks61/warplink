@@ -1,0 +1,268 @@
+package tunnel
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/local/warplink/internal/protocol"
+	"github.com/local/warplink/internal/server"
+)
+
+func TestRewriteServerInfoXML(t *testing.T) {
+	src := `<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>GamingPC</hostname><LocalIP>192.168.1.44</LocalIP><ExternalIP>95.165.10.20</ExternalIP><HttpsPort>48095</HttpsPort><PairStatus>1</PairStatus></root>`
+	got := string(RewriteServerInfoXML([]byte(src), "127.0.0.2"))
+	if !strings.Contains(got, "<LocalIP>127.0.0.2</LocalIP>") {
+		t.Fatalf("LocalIP not rewritten: %s", got)
+	}
+	if !strings.Contains(got, "<ExternalIP>127.0.0.2</ExternalIP>") {
+		t.Fatalf("ExternalIP not rewritten: %s", got)
+	}
+	if !strings.Contains(got, "<HttpsPort>48095</HttpsPort>") {
+		t.Fatalf("HttpsPort should be preserved: %s", got)
+	}
+}
+
+func runTunnelScenario(t *testing.T, name string, disableP2P, disableUDP bool, wantRoute RouteMode) {
+	t.Helper()
+
+	sig, err := server.NewSignalingServer(server.Config{
+		PublicHost:   "127.0.0.1",
+		PublicScheme: "ws",
+		AuthSecret:   "e2e-tunnel-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ua, err := sig.StartUDP("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sig.Close()
+
+	httpSrv := httptest.NewServer(sig.Handler())
+	defer httpSrv.Close()
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	sid, hostTok, cliTok := sig.Relay().CreateSession()
+	obfs, err := protocol.GenerateObfsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKP, _ := GenerateWGKeyPair()
+	cliKP, _ := GenerateWGKeyPair()
+
+	basePort := 49100
+	if disableP2P {
+		basePort = 49200
+	}
+	if disableUDP {
+		basePort = 49300
+	}
+
+	// Start fake local host HTTP (/serverinfo) and UDP echo (Video port basePort+9) on 127.0.0.1.
+	httpLn, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", basePort))
+	if err != nil {
+		t.Fatalf("listen fake host http: %v", err)
+	}
+	defer httpLn.Close()
+	xmlBody := fmt.Sprintf(`<root status_code="200"><LocalIP>192.168.0.99</LocalIP><ExternalIP>1.2.3.4</ExternalIP><HttpsPort>%d</HttpsPort></root>`, basePort-5)
+	fakeHTTP := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(xmlBody))
+		}),
+	}
+	go fakeHTTP.Serve(httpLn)
+	defer fakeHTTP.Close()
+
+	udpEchoConn, err := net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", basePort+9))
+	if err != nil {
+		t.Fatalf("listen fake host udp: %v", err)
+	}
+	defer udpEchoConn.Close()
+	var echoCount atomic.Int64
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, addr, rerr := udpEchoConn.ReadFrom(buf)
+			if rerr != nil {
+				return
+			}
+			echoCount.Add(1)
+			_, _ = udpEchoConn.WriteTo(buf[:n], addr)
+		}
+	}()
+
+	hostNode, err := NewWgNode(WgNodeConfig{
+		LocalTunIP: TunnelHostIP,
+		MTU:        TunnelMTU,
+		KeyPair:    hostKP,
+		PeerPubHex: cliKP.PublicHex,
+		Obfs:       obfs,
+		Bind: MagicBindConfig{
+			SessionID:      sid,
+			RelayTokenHex:  hostTok,
+			RelayUDPAddr:   ua.String(),
+			WSSFallbackURL: fmt.Sprintf("%s/relay/ws?session=%d&role=host&token=%s", wsBase, sid, hostTok),
+			DisableP2P:     disableP2P,
+			DisableUDP:     disableUDP,
+		},
+	})
+	if err != nil {
+		t.Fatalf("%s host node: %v", name, err)
+	}
+	defer hostNode.Close()
+
+	cliNode, err := NewWgNode(WgNodeConfig{
+		LocalTunIP: TunnelClientIP,
+		MTU:        TunnelMTU,
+		KeyPair:    cliKP,
+		PeerPubHex: hostKP.PublicHex,
+		Obfs:       obfs,
+		Bind: MagicBindConfig{
+			SessionID:      sid,
+			RelayTokenHex:  cliTok,
+			RelayUDPAddr:   ua.String(),
+			WSSFallbackURL: fmt.Sprintf("%s/relay/ws?session=%d&role=client&token=%s", wsBase, sid, cliTok),
+			DisableP2P:     disableP2P,
+			DisableUDP:     disableUDP,
+		},
+	})
+	if err != nil {
+		t.Fatalf("%s client node: %v", name, err)
+	}
+	defer cliNode.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Exchange candidates for P2P hole-punching.
+	if !disableP2P && !disableUDP {
+		hCands := hostNode.LocalCandidates(ctx)
+		cCands := cliNode.LocalCandidates(ctx)
+		if len(hCands) == 0 || len(cCands) == 0 {
+			t.Fatalf("%s: expected candidates host=%v client=%v", name, hCands, cCands)
+		}
+		hostNode.SetPeerCandidates(cCands)
+		cliNode.SetPeerCandidates(hCands)
+	}
+
+	// Start host forwarder & client proxy.
+	hf, err := StartHostForwarder(ctx, hostNode.Net(), netip.MustParseAddr(TunnelHostIP), basePort, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("%s host forwarder: %v", name, err)
+	}
+	defer hf.Close()
+
+	cp, err := StartClientProxy(ctx, cliNode.Net(), netip.MustParseAddr(TunnelHostIP), basePort, "127.0.0.2")
+	if err != nil {
+		t.Fatalf("%s client proxy: %v", name, err)
+	}
+	defer cp.Close()
+
+	// Give relay registration / P2P punch a brief head start.
+	time.Sleep(450 * time.Millisecond)
+
+	// 1. Verify TCP HTTP /serverinfo roundtrip + XML IP rewriting + Content-Length.
+	httpCli := &http.Client{Timeout: 8 * time.Second}
+	var resp *http.Response
+	for attempt := 0; attempt < 5; attempt++ {
+		resp, err = httpCli.Get(fmt.Sprintf("http://%s:%d/serverinfo", cp.LocalIP(), basePort))
+		if err == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("%s /serverinfo request failed: %v", name, err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl := resp.Header.Get("Content-Length"); cl != strconv.Itoa(len(body)) {
+		t.Fatalf("%s Content-Length mismatch: header=%s actual=%d", name, cl, len(body))
+	}
+	if !strings.Contains(string(body), "<LocalIP>127.0.0.2</LocalIP>") ||
+		!strings.Contains(string(body), "<ExternalIP>127.0.0.2</ExternalIP>") ||
+		!strings.Contains(string(body), fmt.Sprintf("<HttpsPort>%d</HttpsPort>", basePort-5)) {
+		t.Fatalf("%s unexpected /serverinfo body: %s", name, string(body))
+	}
+
+	// 2. Verify UDP 1200 B packets (Moonlight video packet size) end-to-end.
+	cliUDP, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP(cp.LocalIP()), Port: basePort + 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cliUDP.Close()
+
+	const totalPkts = 100
+	const pktSize = 1200
+	var recvCount atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rbuf := make([]byte, 2048)
+		for i := 0; i < totalPkts; i++ {
+			_ = cliUDP.SetReadDeadline(time.Now().Add(4 * time.Second))
+			rn, err := cliUDP.Read(rbuf)
+			if err != nil {
+				return
+			}
+			if rn == pktSize && bytes.HasPrefix(rbuf[:rn], []byte("WLVID")) {
+				recvCount.Add(1)
+			}
+		}
+	}()
+
+	payload := make([]byte, pktSize)
+	copy(payload[:5], "WLVID")
+	for i := 0; i < totalPkts; i++ {
+		payload[5] = byte(i)
+		_, _ = cliUDP.Write(payload)
+		if disableUDP {
+			time.Sleep(2 * time.Millisecond)
+		} else {
+			time.Sleep(500 * time.Microsecond) // ~19 Mbps realistic stream pacing
+		}
+	}
+	wg.Wait()
+
+	if got := recvCount.Load(); got < 90 {
+		t.Fatalf("%s expected >=90/%d 1200B UDP packets echoed, got %d (host saw %d)", name, totalPkts, got, echoCount.Load())
+	}
+
+	stats := cliNode.Stats()
+	t.Logf("%s OK: route=%s peer=%s rtt=%.2fms tx=%dB rx=%dB udp_echo=%d/%d",
+		name, stats.RouteMode, stats.PeerAddr, stats.RTTMs, stats.TxBytes, stats.RxBytes, recvCount.Load(), totalPkts)
+
+	if wantRoute != "" && stats.RouteMode != wantRoute {
+		t.Fatalf("%s expected route %s, got %s", name, wantRoute, stats.RouteMode)
+	}
+}
+
+func TestTunnelE2E_P2PDirect(t *testing.T) {
+	runTunnelScenario(t, "P2PDirect", false, false, RouteP2PDirect)
+}
+
+func TestTunnelE2E_UDPRelayFallback(t *testing.T) {
+	runTunnelScenario(t, "UDPRelayFallback", true, false, RouteUDPRelay)
+}
+
+func TestTunnelE2E_WSSRelayFallback(t *testing.T) {
+	runTunnelScenario(t, "WSSRelayFallback", true, true, RouteWSSRelay)
+}

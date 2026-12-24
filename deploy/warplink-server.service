@@ -1,0 +1,15 @@
+[Unit]
+Description=WarpLink Signaling and Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/warplink-server -http :8080 -udp :51820 -public-host YOUR_DOMAIN_OR_IP -public-udp-port 51820 -public-scheme wss
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+Environment=WARPLINK_AUTH_SECRET=CHANGE_ME_TO_RANDOM_HEX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1617 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/local/warplink/internal/auth"
+	"github.com/local/warplink/internal/engine"
+	"github.com/local/warplink/internal/protocol"
+	"github.com/local/warplink/internal/server"
+	"github.com/local/warplink/internal/tunnel"
+)
+
+type GuestInfo struct {
+	SessionID  uint32                    `json:"session_id"`
+	ClientID   string                    `json:"client_id"`
+	ClientName string                    `json:"client_name"`
+	Preset     protocol.PermissionPreset `json:"preset"`
+	RouteMode  tunnel.RouteMode          `json:"route_mode"`
+	RTTMs      float64                   `json:"rtt_ms"`
+	TxMbps     float64                   `json:"tx_mbps"`
+	RxMbps     float64                   `json:"rx_mbps"`
+	Paired     bool                      `json:"paired"`
+	ClientUUID string                    `json:"client_uuid,omitempty"`
+}
+
+type RoomState struct {
+	Active       bool                      `json:"active"`
+	RoomCode     string                    `json:"room_code"`
+	InviteString string                    `json:"invite_string"`
+	Preset       protocol.PermissionPreset `json:"preset"`
+	ExpiresAt    int64                     `json:"expires_at"`
+	Guests       []GuestInfo               `json:"guests"`
+}
+
+type LocalServerStatus struct {
+	Running  bool   `json:"running"`
+	PublicIP string `json:"public_ip"`
+	IsRadmin bool   `json:"is_radmin"`
+	ShareURL string `json:"share_url"`
+	Error    string `json:"error,omitempty"`
+}
+
+type ClientSessionState struct {
+	Active       bool             `json:"active"`
+	SessionID    uint32           `json:"session_id"`
+	Stage        string           `json:"stage"` // idle | connecting_tunnel | pairing | streaming | error
+	HostName     string           `json:"host_name"`
+	RoomCode     string           `json:"room_code,omitempty"`
+	LocalProxyIP string           `json:"local_proxy_ip"`
+	RouteMode    tunnel.RouteMode `json:"route_mode"`
+	RTTMs        float64          `json:"rtt_ms"`
+	TxMbps       float64          `json:"tx_mbps"`
+	RxMbps       float64          `json:"rx_mbps"`
+	Error        string           `json:"error,omitempty"`
+}
+
+type ServerStatus struct {
+	Connected bool   `json:"connected"`
+	ServerURL string `json:"server_url"`
+	PingMs    int64  `json:"ping_ms"`
+	Error     string `json:"error,omitempty"`
+}
+
+type SettingsDTO struct {
+	DeviceID       string            `json:"device_id"`
+	DeviceName     string            `json:"device_name"`
+	OwnerToken     string            `json:"owner_token"`
+	ServerURL      string            `json:"server_url"`
+	HostBasePort   int               `json:"host_base_port"`
+	HostEngineMode string            `json:"host_engine_mode"`
+	HostAppName    string            `json:"host_app_name"`
+	PreferRelay    bool              `json:"prefer_relay"`
+	Stream         auth.StreamPreset `json:"stream"`
+}
+
+type SetupProgressEvent struct {
+	Component string `json:"component"`
+	Percent   int    `json:"percent"`
+	Message   string `json:"message"`
+}
+
+type LogEntry struct {
+	TS      string `json:"ts"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type AppSnapshot struct {
+	Server      ServerStatus         `json:"server"`
+	LocalServer LocalServerStatus    `json:"local_server"`
+	Hosting     bool                 `json:"hosting"`
+	HostEngine  string               `json:"host_engine"`
+	HostError   string               `json:"host_error,omitempty"`
+	MyHosts     []protocol.HostInfo  `json:"my_hosts"`
+	Room        RoomState            `json:"room"`
+	Client      ClientSessionState   `json:"client"`
+	Runtime     engine.RuntimeStatus `json:"runtime"`
+	Settings    SettingsDTO          `json:"settings"`
+}
+
+type hostSession struct {
+	id         uint32
+	clientID   string
+	clientName string
+	preset     protocol.PermissionPreset
+	node       *tunnel.WgNode
+	forwarder  *tunnel.HostForwarder
+	paired     bool
+	clientUUID string
+	lastTx     uint64
+	lastRx     uint64
+	lastSample time.Time
+	txMbps     float64
+	rxMbps     float64
+}
+
+type clientSession struct {
+	id         uint32
+	hostName   string
+	roomCode   string
+	basePort   int
+	appName    string
+	stage      string
+	errMsg     string
+	keyPair    tunnel.KeyPair
+	node       *tunnel.WgNode
+	proxy      *tunnel.ClientProxy
+	peerReady  chan protocol.UpdateCandidates
+	pairDone   chan protocol.PairReady
+	cancel     context.CancelFunc
+	lastTx     uint64
+	lastRx     uint64
+	lastSample time.Time
+	txMbps     float64
+	rxMbps     float64
+	localIP    string
+}
+
+type EventEmitter func(name string, data any)
+
+// WarpLinkService is the Wails v3 bound service backing the desktop UI.
+type WarpLinkService struct {
+	cfg       *auth.Config
+	rt        *engine.RuntimeManager
+	moonlight *engine.MoonlightRunner
+	emit      EventEmitter
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu           sync.RWMutex
+	ws           *websocket.Conn
+	wsWriteMu    sync.Mutex
+	serverOK     bool
+	serverPingMs int64
+	serverErr    string
+	reconnectCh  chan struct{}
+	myHosts      []protocol.HostInfo
+
+	hostProc   *engine.HostProcess
+	hosting    bool
+	hostEngine string
+	hostErr    string
+
+	roomActive    bool
+	roomCode      string
+	roomPreset    protocol.PermissionPreset
+	roomExpiresAt int64
+	hostSessions  map[uint32]*hostSession
+
+	cliSess    *clientSession
+	lastLogMu  sync.Mutex
+	lastPingAt time.Time
+
+	localSrv        *server.SignalingServer
+	localHTTP       *http.Server
+	localSrvRunning bool
+	localSrvIP      string
+	localSrvRadmin  bool
+	localSrvErr     string
+}
+
+func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
+	rt := engine.NewRuntimeManager(baseDir)
+	ctx, cancel := context.WithCancel(context.Background())
+	return &WarpLinkService{
+		cfg:          cfg,
+		rt:           rt,
+		moonlight:    engine.NewMoonlightRunner(rt.MoonlightDir()),
+		ctx:          ctx,
+		cancel:       cancel,
+		reconnectCh:  make(chan struct{}, 1),
+		hostSessions: make(map[uint32]*hostSession),
+	}
+}
+
+func (s *WarpLinkService) SetEmitter(fn EventEmitter) {
+	s.mu.Lock()
+	s.emit = fn
+	s.mu.Unlock()
+}
+
+func (s *WarpLinkService) Start() {
+	s.wg.Add(2)
+	go s.serverLoop()
+	go s.statsLoop()
+}
+
+func (s *WarpLinkService) Shutdown() {
+	s.cancel()
+	s.DisconnectClient()
+	s.StopHosting()
+	s.StopLocalServer()
+	s.mu.Lock()
+	ws := s.ws
+	s.ws = nil
+	s.mu.Unlock()
+	if ws != nil {
+		_ = ws.CloseNow()
+	}
+	s.wg.Wait()
+}
+
+func (s *WarpLinkService) emitEvent(name string, data any) {
+	s.mu.RLock()
+	fn := s.emit
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(name, data)
+	}
+}
+
+func (s *WarpLinkService) log(level, msg string) {
+	s.lastLogMu.Lock()
+	entry := LogEntry{
+		TS:      time.Now().Format("15:04:05"),
+		Level:   level,
+		Message: msg,
+	}
+	s.lastLogMu.Unlock()
+	s.emitEvent("app:log", entry)
+}
+
+func (s *WarpLinkService) IsHostingActive() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.hosting
+}
+
+// --- Public Wails-bound methods ---
+
+func (s *WarpLinkService) GetSnapshot() AppSnapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	st := s.rt.Detect(s.cfg.HostEngineMode)
+	myID := s.cfg.DeviceID()
+	hosts := make([]protocol.HostInfo, 0, len(s.myHosts))
+	for _, h := range s.myHosts {
+		if h.DeviceID != myID {
+			hosts = append(hosts, h)
+		}
+	}
+
+	guests := make([]GuestInfo, 0, len(s.hostSessions))
+	for _, hs := range s.hostSessions {
+		var bs tunnel.BindStats
+		if hs.node != nil {
+			bs = hs.node.Stats()
+		}
+		guests = append(guests, GuestInfo{
+			SessionID:  hs.id,
+			ClientID:   hs.clientID,
+			ClientName: hs.clientName,
+			Preset:     hs.preset,
+			RouteMode:  bs.RouteMode,
+			RTTMs:      bs.RTTMs,
+			TxMbps:     hs.txMbps,
+			RxMbps:     hs.rxMbps,
+			Paired:     hs.paired,
+			ClientUUID: hs.clientUUID,
+		})
+	}
+
+	cliState := ClientSessionState{Stage: "idle", RouteMode: tunnel.RouteOffline}
+	if s.cliSess != nil {
+		var bs tunnel.BindStats
+		if s.cliSess.node != nil {
+			bs = s.cliSess.node.Stats()
+		} else {
+			bs.RouteMode = tunnel.RouteConnecting
+		}
+		cliState = ClientSessionState{
+			Active:       true,
+			SessionID:    s.cliSess.id,
+			Stage:        s.cliSess.stage,
+			HostName:     s.cliSess.hostName,
+			RoomCode:     s.cliSess.roomCode,
+			LocalProxyIP: s.cliSess.localIP,
+			RouteMode:    bs.RouteMode,
+			RTTMs:        bs.RTTMs,
+			TxMbps:       s.cliSess.txMbps,
+			RxMbps:       s.cliSess.rxMbps,
+			Error:        s.cliSess.errMsg,
+		}
+	}
+
+	detectedIP, detectedRadmin := detectRadminOrLANIP()
+	localIP := s.localSrvIP
+	localRadmin := s.localSrvRadmin
+	if localIP == "" {
+		localIP = detectedIP
+		localRadmin = detectedRadmin
+	}
+	shareURL := ""
+	if localIP != "" {
+		shareURL = fmt.Sprintf("ws://%s:8080/ws", localIP)
+	}
+	inviteStr := s.roomCode
+	if s.roomActive && s.localSrvRunning && localIP != "" && localIP != "127.0.0.1" {
+		inviteStr = fmt.Sprintf("%s#%s", localIP, s.roomCode)
+	}
+
+	return AppSnapshot{
+		Server: ServerStatus{
+			Connected: s.serverOK,
+			ServerURL: s.cfg.ServerURL,
+			PingMs:    s.serverPingMs,
+			Error:     s.serverErr,
+		},
+		LocalServer: LocalServerStatus{
+			Running:  s.localSrvRunning,
+			PublicIP: localIP,
+			IsRadmin: localRadmin,
+			ShareURL: shareURL,
+			Error:    s.localSrvErr,
+		},
+		Hosting:    s.hosting,
+		HostEngine: s.hostEngine,
+		HostError:  s.hostErr,
+		MyHosts:    hosts,
+		Room: RoomState{
+			Active:       s.roomActive,
+			RoomCode:     s.roomCode,
+			InviteString: inviteStr,
+			Preset:       s.roomPreset,
+			ExpiresAt:    s.roomExpiresAt,
+			Guests:       guests,
+		},
+		Client:   cliState,
+		Runtime:  st,
+		Settings: s.settingsDTO(),
+	}
+}
+
+func (s *WarpLinkService) settingsDTO() SettingsDTO {
+	return SettingsDTO{
+		DeviceID:       s.cfg.DeviceID(),
+		DeviceName:     s.cfg.DeviceName,
+		OwnerToken:     s.cfg.OwnerToken,
+		ServerURL:      s.cfg.ServerURL,
+		HostBasePort:   s.cfg.HostBasePort,
+		HostEngineMode: s.cfg.HostEngineMode,
+		HostAppName:    s.cfg.HostAppName,
+		PreferRelay:    s.cfg.PreferRelay,
+		Stream:         s.cfg.Stream,
+	}
+}
+
+func (s *WarpLinkService) GetSettings() SettingsDTO {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.settingsDTO()
+}
+
+func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
+	s.mu.Lock()
+	serverChanged := strings.TrimSpace(dto.ServerURL) != s.cfg.ServerURL
+	ownerChanged := strings.TrimSpace(dto.OwnerToken) != s.cfg.OwnerToken
+
+	if v := strings.TrimSpace(dto.DeviceName); v != "" {
+		s.cfg.DeviceName = v
+	}
+	if v := strings.TrimSpace(dto.ServerURL); v != "" {
+		s.cfg.ServerURL = v
+	}
+	if v := strings.TrimSpace(dto.OwnerToken); v != "" {
+		s.cfg.OwnerToken = v
+	}
+	if dto.HostBasePort >= 1029 && dto.HostBasePort <= 65500 {
+		s.cfg.HostBasePort = dto.HostBasePort
+	}
+	if dto.HostEngineMode != "" {
+		s.cfg.HostEngineMode = dto.HostEngineMode
+	}
+	if dto.HostAppName != "" {
+		s.cfg.HostAppName = dto.HostAppName
+	}
+	s.cfg.PreferRelay = dto.PreferRelay
+	if dto.Stream.Resolution != "" {
+		s.cfg.Stream = dto.Stream
+	}
+	err := s.cfg.Save()
+	out := s.settingsDTO()
+	s.mu.Unlock()
+	if err != nil {
+		return out, err
+	}
+	s.log("info", "Настройки сохранены")
+	if serverChanged || ownerChanged {
+		s.ReconnectServer()
+	}
+	s.emitSnapshot()
+	return out, nil
+}
+
+func (s *WarpLinkService) RegenerateOwnerToken() (string, error) {
+	s.mu.Lock()
+	s.cfg.OwnerToken = ""
+	if err := s.cfg.Save(); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	tok := s.cfg.OwnerToken
+	s.mu.Unlock()
+	// Reload via LoadOrCreate to generate a fresh random token cleanly.
+	cfg, err := auth.LoadOrCreate(s.cfg.ConfigPath())
+	if err != nil {
+		return tok, err
+	}
+	s.mu.Lock()
+	s.cfg = cfg
+	newTok := cfg.OwnerToken
+	s.mu.Unlock()
+	s.ReconnectServer()
+	s.emitSnapshot()
+	return newTok, nil
+}
+
+func (s *WarpLinkService) ReconnectServer() {
+	s.mu.Lock()
+	ws := s.ws
+	s.mu.Unlock()
+	if ws != nil {
+		_ = ws.CloseNow()
+	}
+	select {
+	case s.reconnectCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *WarpLinkService) TestServerPing(serverURL string) (int64, error) {
+	healthURL := strings.TrimSpace(serverURL)
+	healthURL = strings.TrimSuffix(healthURL, "/ws")
+	healthURL = strings.Replace(healthURL, "wss://", "https://", 1)
+	healthURL = strings.Replace(healthURL, "ws://", "http://", 1)
+	healthURL += "/health"
+
+	cli := &http.Client{Timeout: 5 * time.Second}
+	start := time.Now()
+	resp, err := cli.Get(healthURL)
+	if err != nil {
+		return -1, err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return -1, fmt.Errorf("сервер ответил HTTP %d", resp.StatusCode)
+	}
+	return time.Since(start).Milliseconds(), nil
+}
+
+func (s *WarpLinkService) RefreshRuntime() engine.RuntimeStatus {
+	st := s.rt.Detect(s.cfg.HostEngineMode)
+	s.emitSnapshot()
+	return st
+}
+
+func (s *WarpLinkService) InstallMoonlight() (string, error) {
+	path, err := s.rt.InstallMoonlightPortable(s.ctx, func(comp string, pct int, msg string) {
+		s.emitEvent("setup:progress", SetupProgressEvent{Component: comp, Percent: pct, Message: msg})
+	})
+	if err != nil {
+		s.log("error", "Ошибка установки Moonlight: "+err.Error())
+		return "", err
+	}
+	s.log("info", "Moonlight Portable установлен: "+path)
+	s.emitSnapshot()
+	return path, nil
+}
+
+func (s *WarpLinkService) InstallSunshinePortable() (string, error) {
+	path, err := s.rt.InstallSunshinePortable(s.ctx, func(comp string, pct int, msg string) {
+		s.emitEvent("setup:progress", SetupProgressEvent{Component: comp, Percent: pct, Message: msg})
+	})
+	if err != nil {
+		s.log("error", "Ошибка установки Sunshine Portable: "+err.Error())
+		return "", err
+	}
+	s.log("info", "Sunshine Portable установлен: "+path)
+	s.emitSnapshot()
+	return path, nil
+}
+
+func (s *WarpLinkService) InstallApollo() (string, error) {
+	path, err := s.rt.DownloadAndLaunchApollo(s.ctx, func(comp string, pct int, msg string) {
+		s.emitEvent("setup:progress", SetupProgressEvent{Component: comp, Percent: pct, Message: msg})
+	})
+	if err != nil {
+		s.log("error", "Ошибка загрузки Apollo: "+err.Error())
+		return "", err
+	}
+	s.log("info", "Установщик Apollo запущен: "+path)
+	s.emitSnapshot()
+	return path, nil
+}
+
+func (s *WarpLinkService) StartHosting() error {
+	s.mu.RLock()
+	if s.hosting {
+		s.mu.RUnlock()
+		return nil
+	}
+	mode := s.cfg.HostEngineMode
+	basePort := s.cfg.HostBasePort
+	adminUser := s.cfg.ApolloAdminUser
+	adminPass := s.cfg.ApolloAdminPass
+	appName := s.cfg.HostAppName
+	s.mu.RUnlock()
+
+	rt := s.rt.Detect(mode)
+	if rt.ActiveHostEngine == "" || rt.ActiveHostPath == "" {
+		err := fmt.Errorf("не найден Apollo или Sunshine — установите на вкладке «Рантайм»")
+		s.mu.Lock()
+		s.hostErr = err.Error()
+		s.mu.Unlock()
+		s.emitSnapshot()
+		return err
+	}
+
+	s.log("info", fmt.Sprintf("Запуск хоста %s на порту %d...", rt.ActiveHostEngine, basePort))
+	proc := engine.NewHostProcess(rt.ActiveHostPath, rt.ActiveHostEngine, s.rt.HostDir(), engine.HostConfigOptions{
+		BasePort:   basePort,
+		AdminUser:  adminUser,
+		AdminPass:  adminPass,
+		AppName:    appName,
+		PacketSize: 1200,
+	})
+	if err := proc.Start(s.ctx); err != nil {
+		s.mu.Lock()
+		s.hostErr = err.Error()
+		s.mu.Unlock()
+		s.log("error", "Не удалось запустить хост: "+err.Error())
+		s.emitSnapshot()
+		return err
+	}
+
+	s.mu.Lock()
+	s.hostProc = proc
+	s.hosting = true
+	s.hostEngine = rt.ActiveHostEngine
+	s.hostErr = ""
+	s.mu.Unlock()
+
+	_ = s.sendWS(protocol.TypeHostStatusUpdate, protocol.HostStatusUpdate{
+		HostReady:    true,
+		HostBasePort: basePort,
+		EngineName:   rt.ActiveHostEngine,
+		DeviceName:   s.cfg.DeviceName,
+	})
+	s.log("info", "Хостинг активен ("+rt.ActiveHostEngine+")")
+	s.emitSnapshot()
+	return nil
+}
+
+func (s *WarpLinkService) StopHosting() {
+	s.mu.Lock()
+	proc := s.hostProc
+	s.hostProc = nil
+	s.hosting = false
+	s.hostEngine = ""
+	roomCode := s.roomCode
+	s.roomActive = false
+	s.roomCode = ""
+	sessions := s.hostSessions
+	s.hostSessions = make(map[uint32]*hostSession)
+	s.mu.Unlock()
+
+	if roomCode != "" {
+		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: roomCode})
+	}
+	for _, hs := range sessions {
+		_ = s.sendWS(protocol.TypeKickGuest, protocol.KickGuest{SessionID: hs.id, Reason: "хост остановлен"})
+		if hs.forwarder != nil {
+			_ = hs.forwarder.Close()
+		}
+		if hs.node != nil {
+			hs.node.Close()
+		}
+	}
+	if proc != nil {
+		proc.Stop()
+	}
+	_ = s.sendWS(protocol.TypeHostStatusUpdate, protocol.HostStatusUpdate{
+		HostReady:    false,
+		HostBasePort: s.cfg.HostBasePort,
+	})
+	s.emitSnapshot()
+}
+
+func (s *WarpLinkService) StartLocalServer() (string, error) {
+	s.mu.Lock()
+	if s.localSrvRunning {
+		ip := s.localSrvIP
+		s.mu.Unlock()
+		return ip, nil
+	}
+	s.mu.Unlock()
+
+	pubIP, isRadmin := detectRadminOrLANIP()
+	sig, err := server.NewSignalingServer(server.Config{
+		HTTPAddr:      ":8080",
+		UDPAddr:       ":51820",
+		PublicHost:    pubIP,
+		PublicUDPPort: 51820,
+		PublicScheme:  "ws",
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := sig.StartUDP(":51820"); err != nil {
+		_ = sig.Close()
+		s.mu.Lock()
+		s.localSrvErr = "Порт 51820/UDP занят: " + err.Error()
+		s.mu.Unlock()
+		s.emitSnapshot()
+		return "", fmt.Errorf("не удалось открыть UDP 51820: %w", err)
+	}
+
+	ln, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		_ = sig.Close()
+		s.mu.Lock()
+		s.localSrvErr = "Порт 8080/TCP занят: " + err.Error()
+		s.mu.Unlock()
+		s.emitSnapshot()
+		return "", fmt.Errorf("не удалось открыть TCP 8080: %w", err)
+	}
+
+	httpSrv := &http.Server{
+		Handler:           sig.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		_ = httpSrv.Serve(ln)
+	}()
+
+	s.mu.Lock()
+	s.localSrv = sig
+	s.localHTTP = httpSrv
+	s.localSrvRunning = true
+	s.localSrvIP = pubIP
+	s.localSrvRadmin = isRadmin
+	s.localSrvErr = ""
+	s.cfg.ServerURL = "ws://127.0.0.1:8080/ws"
+	_ = s.cfg.Save()
+	s.mu.Unlock()
+
+	s.ReconnectServer()
+	// Wait up to 3s for local client to authenticate against embedded server.
+	for i := 0; i < 30; i++ {
+		s.mu.RLock()
+		ok := s.serverOK
+		s.mu.RUnlock()
+		if ok {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	kind := "LAN"
+	if isRadmin {
+		kind = "Radmin VPN"
+	}
+	s.log("info", fmt.Sprintf("Встроенный сервер запущен (%s: %s:8080)", kind, pubIP))
+	s.emitSnapshot()
+	return pubIP, nil
+}
+
+func (s *WarpLinkService) StopLocalServer() {
+	s.mu.Lock()
+	srv := s.localSrv
+	httpSrv := s.localHTTP
+	s.localSrv = nil
+	s.localHTTP = nil
+	s.localSrvRunning = false
+	s.localSrvErr = ""
+	s.mu.Unlock()
+
+	if httpSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = httpSrv.Shutdown(ctx)
+		cancel()
+	}
+	if srv != nil {
+		_ = srv.Close()
+	}
+	s.emitSnapshot()
+}
+
+// detectRadminOrLANIP prefers Radmin VPN's 26.0.0.0/8 virtual adapter,
+// falling back to a private LAN IPv4 address, then 127.0.0.1.
+func detectRadminOrLANIP() (string, bool) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return "127.0.0.1", false
+	}
+	var lanFallback string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			// Radmin VPN uses 26.0.0.0/8.
+			if ip4[0] == 26 {
+				return ip4.String(), true
+			}
+			if lanFallback == "" && (ip4[0] == 192 && ip4[1] == 168 || ip4[0] == 10 || (ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31)) {
+				lanFallback = ip4.String()
+			}
+		}
+	}
+	if lanFallback != "" {
+		return lanFallback, false
+	}
+	return "127.0.0.1", false
+}
+
+func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName string) (string, error) {
+	// If no external VPS is connected, automatically spin up embedded Radmin/LAN server!
+	s.mu.RLock()
+	srvOK := s.serverOK
+	s.mu.RUnlock()
+	if !srvOK {
+		if _, err := s.StartLocalServer(); err != nil {
+			return "", fmt.Errorf("нет связи с VPS и не удалось запустить локальный сервер: %w", err)
+		}
+	}
+
+	if !s.IsHostingActive() {
+		if err := s.StartHosting(); err != nil {
+			return "", err
+		}
+	}
+	if !preset.Valid() {
+		preset = protocol.PermCoopGamepad
+	}
+	if appName == "" {
+		appName = s.cfg.HostAppName
+	}
+	err := s.sendWS(protocol.TypeCreateRoom, protocol.CreateRoom{
+		Preset:       preset,
+		HostBasePort: s.cfg.HostBasePort,
+		AppName:      appName,
+	})
+	if err != nil {
+		return "", fmt.Errorf("нет связи с сервером сигналинга: %w", err)
+	}
+	// Wait briefly for room_created event to update state.
+	for i := 0; i < 30; i++ {
+		s.mu.RLock()
+		active, code := s.roomActive, s.roomCode
+		s.mu.RUnlock()
+		if active && code != "" {
+			return code, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", fmt.Errorf("таймаут создания комнаты")
+}
+
+func (s *WarpLinkService) CloseRoom() error {
+	s.mu.Lock()
+	code := s.roomCode
+	s.roomActive = false
+	s.roomCode = ""
+	s.mu.Unlock()
+	if code != "" {
+		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: code})
+	}
+	s.emitSnapshot()
+	return nil
+}
+
+func (s *WarpLinkService) KickGuest(sessionID uint32) error {
+	s.mu.Lock()
+	hs := s.hostSessions[sessionID]
+	delete(s.hostSessions, sessionID)
+	proc := s.hostProc
+	s.mu.Unlock()
+
+	_ = s.sendWS(protocol.TypeKickGuest, protocol.KickGuest{SessionID: sessionID, Reason: "отключён хостом"})
+	if hs != nil {
+		if hs.forwarder != nil {
+			_ = hs.forwarder.Close()
+		}
+		if hs.node != nil {
+			hs.node.Close()
+		}
+		if proc != nil && hs.clientUUID != "" {
+			_ = proc.API().UnpairClient(s.ctx, hs.clientUUID)
+		}
+		s.log("info", "Гость отключён: "+hs.clientName)
+	}
+	s.emitSnapshot()
+	return nil
+}
+
+func (s *WarpLinkService) ConnectPersonalHost(deviceID string) error {
+	if !s.moonlight.IsInstalled() {
+		return fmt.Errorf("Moonlight Portable не установлен — перейдите на вкладку «Рантайм»")
+	}
+	s.DisconnectClient()
+
+	kp, err := tunnel.GenerateWGKeyPair()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cliSess = &clientSession{
+		hostName:   deviceID,
+		stage:      "connecting_tunnel",
+		keyPair:    kp,
+		peerReady:  make(chan protocol.UpdateCandidates, 4),
+		pairDone:   make(chan protocol.PairReady, 2),
+		cancel:     cancel,
+		lastSample: time.Now(),
+	}
+	s.mu.Unlock()
+	_ = ctx
+	s.emitSnapshot()
+
+	err = s.sendWS(protocol.TypeConnectPersonalHost, protocol.ConnectPersonalHost{
+		TargetDeviceID: deviceID,
+		WGPubKey:       kp.PublicHex,
+		ClientName:     s.cfg.DeviceName,
+	})
+	if err != nil {
+		s.setClientError(err.Error())
+		return err
+	}
+	return nil
+}
+
+// JoinRoom accepts either a plain 6-digit code ("749-281") or a 1-click Radmin/LAN
+// invite string ("26.142.15.88#749-281" or "26.142.15.88:8080#749-281") which
+// automatically switches the signaling server before joining.
+func (s *WarpLinkService) JoinRoom(roomInput string) error {
+	if !s.moonlight.IsInstalled() {
+		return fmt.Errorf("Moonlight Portable не установлен — перейдите на вкладку «Рантайм»")
+	}
+
+	raw := strings.TrimSpace(roomInput)
+	codePart := raw
+	if idx := strings.Index(raw, "#"); idx != -1 {
+		hostPart := strings.TrimSpace(raw[:idx])
+		codePart = strings.TrimSpace(raw[idx+1:])
+		if hostPart != "" {
+			targetURL := hostPart
+			if !strings.HasPrefix(targetURL, "ws://") && !strings.HasPrefix(targetURL, "wss://") {
+				if !strings.Contains(targetURL, ":") {
+					targetURL += ":8080"
+				}
+				targetURL = "ws://" + targetURL + "/ws"
+			}
+			s.mu.Lock()
+			changed := s.cfg.ServerURL != targetURL
+			s.cfg.ServerURL = targetURL
+			_ = s.cfg.Save()
+			srvOK := s.serverOK
+			s.mu.Unlock()
+			if changed || !srvOK {
+				s.log("info", "Подключение к серверу друга: "+targetURL)
+				s.ReconnectServer()
+				connected := false
+				for i := 0; i < 50; i++ {
+					s.mu.RLock()
+					ok := s.serverOK
+					s.mu.RUnlock()
+					if ok {
+						connected = true
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				if !connected {
+					return fmt.Errorf("не удалось достучаться до %s — проверь Radmin VPN и брандмауэр у друга", targetURL)
+				}
+			}
+		}
+	}
+
+	norm := protocol.NormalizeRoomCode(codePart)
+	if len(norm) != 6 {
+		return fmt.Errorf("код комнаты должен содержать 6 цифр (или формат 26.x.x.x#123-456)")
+	}
+	s.DisconnectClient()
+
+	kp, err := tunnel.GenerateWGKeyPair()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, cancel := context.WithCancel(s.ctx)
+	s.cliSess = &clientSession{
+		roomCode:   protocol.FormatRoomCode(norm),
+		hostName:   "Комната " + protocol.FormatRoomCode(norm),
+		stage:      "connecting_tunnel",
+		keyPair:    kp,
+		peerReady:  make(chan protocol.UpdateCandidates, 4),
+		pairDone:   make(chan protocol.PairReady, 2),
+		cancel:     cancel,
+		lastSample: time.Now(),
+	}
+	s.mu.Unlock()
+	s.emitSnapshot()
+
+	err = s.sendWS(protocol.TypeJoinRoom, protocol.JoinRoom{
+		RoomCode:   norm,
+		WGPubKey:   kp.PublicHex,
+		ClientName: s.cfg.DeviceName,
+	})
+	if err != nil {
+		s.setClientError(err.Error())
+		return err
+	}
+	return nil
+}
+
+func (s *WarpLinkService) DisconnectClient() {
+	s.moonlight.StopStream()
+	s.mu.Lock()
+	cs := s.cliSess
+	s.cliSess = nil
+	s.mu.Unlock()
+	if cs != nil {
+		if cs.cancel != nil {
+			cs.cancel()
+		}
+		if cs.proxy != nil {
+			_ = cs.proxy.Close()
+		}
+		if cs.node != nil {
+			cs.node.Close()
+		}
+	}
+	s.emitSnapshot()
+}
+
+func (s *WarpLinkService) setClientError(msg string) {
+	s.mu.Lock()
+	if s.cliSess != nil {
+		s.cliSess.stage = "error"
+		s.cliSess.errMsg = msg
+	}
+	s.mu.Unlock()
+	s.log("error", msg)
+	s.emitSnapshot()
+}
+
+// --- Signaling loop ---
+
+func (s *WarpLinkService) sendWS(msgType string, payload any) error {
+	s.mu.RLock()
+	ws := s.ws
+	s.mu.RUnlock()
+	if ws == nil {
+		return fmt.Errorf("not connected to signaling server")
+	}
+	data, err := protocol.Encode(msgType, payload)
+	if err != nil {
+		return err
+	}
+	s.wsWriteMu.Lock()
+	defer s.wsWriteMu.Unlock()
+	wctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	return ws.Write(wctx, websocket.MessageText, data)
+}
+
+func (s *WarpLinkService) emitSnapshot() {
+	s.emitEvent("app:snapshot", s.GetSnapshot())
+}
+
+func (s *WarpLinkService) serverLoop() {
+	defer s.wg.Done()
+	for {
+		if s.ctx.Err() != nil {
+			return
+		}
+		err := s.runServerSession()
+		s.mu.Lock()
+		s.serverOK = false
+		s.ws = nil
+		if err != nil && s.ctx.Err() == nil {
+			s.serverErr = err.Error()
+		}
+		s.mu.Unlock()
+		s.emitSnapshot()
+
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.reconnectCh:
+		case <-time.After(4 * time.Second):
+		}
+	}
+}
+
+func (s *WarpLinkService) runServerSession() error {
+	s.mu.RLock()
+	url := s.cfg.ServerURL
+	s.mu.RUnlock()
+	if url == "" {
+		return fmt.Errorf("не указан адрес сервера сигналинга")
+	}
+
+	dctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
+	ws, _, err := websocket.Dial(dctx, url, nil)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(64 * 1024)
+
+	// Step 1: Read challenge
+	rctx, rcancel := context.WithTimeout(s.ctx, 6*time.Second)
+	_, data, err := ws.Read(rctx)
+	rcancel()
+	if err != nil {
+		return err
+	}
+	var env protocol.Envelope
+	if err := json.Unmarshal(data, &env); err != nil || env.Type != protocol.TypeAuthChallenge {
+		return fmt.Errorf("ожидался auth_challenge от сервера")
+	}
+	ch, err := protocol.DecodePayload[protocol.AuthChallenge](env)
+	if err != nil {
+		return err
+	}
+	sig, err := s.cfg.SignHexNonce(ch.Nonce)
+	if err != nil {
+		return err
+	}
+	respBytes, err := protocol.Encode(protocol.TypeAuthResponse, protocol.AuthResponse{
+		DeviceID:     s.cfg.DeviceID(),
+		DeviceName:   s.cfg.DeviceName,
+		PublicKey:    s.cfg.PublicKeyB64,
+		Signature:    sig,
+		OwnerHash:    s.cfg.OwnerHash(),
+		HostReady:    s.IsHostingActive(),
+		HostBasePort: s.cfg.HostBasePort,
+		EngineName:   s.hostEngine,
+	})
+	if err != nil {
+		return err
+	}
+	wctx, wcancel := context.WithTimeout(s.ctx, 5*time.Second)
+	err = ws.Write(wctx, websocket.MessageText, respBytes)
+	wcancel()
+	if err != nil {
+		return err
+	}
+
+	// Step 2: Read AuthOK
+	actx, acancel := context.WithTimeout(s.ctx, 6*time.Second)
+	_, reply, err := ws.Read(actx)
+	acancel()
+	if err != nil {
+		return err
+	}
+	var aenv protocol.Envelope
+	if err := json.Unmarshal(reply, &aenv); err != nil {
+		return err
+	}
+	if aenv.Type == protocol.TypeError {
+		em, _ := protocol.DecodePayload[protocol.ErrorMsg](aenv)
+		return fmt.Errorf("auth error: %s", em.Message)
+	}
+	if aenv.Type != protocol.TypeAuthOK {
+		return fmt.Errorf("unexpected auth response: %s", aenv.Type)
+	}
+
+	s.mu.Lock()
+	s.ws = ws
+	s.serverOK = true
+	s.serverErr = ""
+	s.lastPingAt = time.Now()
+	s.mu.Unlock()
+	s.emitSnapshot()
+	_ = s.sendWS(protocol.TypePing, nil)
+
+	for {
+		typ, msg, err := ws.Read(s.ctx)
+		if err != nil {
+			return err
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var e protocol.Envelope
+		if err := json.Unmarshal(msg, &e); err != nil {
+			continue
+		}
+		s.handleSignal(e)
+	}
+}
+
+func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
+	switch env.Type {
+	case protocol.TypePong:
+		s.mu.Lock()
+		if !s.lastPingAt.IsZero() {
+			s.serverPingMs = time.Since(s.lastPingAt).Milliseconds()
+		}
+		s.mu.Unlock()
+
+	case protocol.TypeHostListUpdate:
+		upd, _ := protocol.DecodePayload[protocol.HostListUpdate](env)
+		s.mu.Lock()
+		s.myHosts = upd.Hosts
+		s.mu.Unlock()
+		s.emitSnapshot()
+
+	case protocol.TypeRoomCreated:
+		rc, _ := protocol.DecodePayload[protocol.RoomCreated](env)
+		s.mu.Lock()
+		s.roomActive = true
+		s.roomCode = rc.RoomCode
+		s.roomPreset = rc.Preset
+		s.roomExpiresAt = rc.ExpiresAt
+		s.mu.Unlock()
+		s.log("info", "Комната создана: "+rc.RoomCode)
+		s.emitSnapshot()
+
+	case protocol.TypeRoomClosed:
+		s.mu.Lock()
+		s.roomActive = false
+		s.roomCode = ""
+		s.mu.Unlock()
+		s.emitSnapshot()
+
+	case protocol.TypePeerJoined:
+		pj, _ := protocol.DecodePayload[protocol.PeerJoined](env)
+		go s.handleHostPeerJoined(pj)
+
+	case protocol.TypeRoomMatched:
+		rm, _ := protocol.DecodePayload[protocol.RoomMatched](env)
+		go s.handleClientRoomMatched(rm)
+
+	case protocol.TypeUpdateCandidates:
+		uc, _ := protocol.DecodePayload[protocol.UpdateCandidates](env)
+		s.mu.RLock()
+		hs := s.hostSessions[uc.SessionID]
+		cs := s.cliSess
+		s.mu.RUnlock()
+		if hs != nil && hs.node != nil {
+			if uc.WGPubKey != "" {
+				_ = hs.node.SetPeer(uc.WGPubKey)
+			}
+			hs.node.SetPeerCandidates(uc.Candidates)
+		} else if cs != nil && cs.id == uc.SessionID {
+			select {
+			case cs.peerReady <- uc:
+			default:
+			}
+		}
+
+	case protocol.TypePairRequest:
+		pr, _ := protocol.DecodePayload[protocol.PairRequest](env)
+		go s.handleHostPairRequest(pr)
+
+	case protocol.TypePairReady:
+		pr, _ := protocol.DecodePayload[protocol.PairReady](env)
+		s.mu.RLock()
+		cs := s.cliSess
+		s.mu.RUnlock()
+		if cs != nil && cs.id == pr.SessionID {
+			select {
+			case cs.pairDone <- pr:
+			default:
+			}
+		}
+
+	case protocol.TypePeerLeft:
+		pl, _ := protocol.DecodePayload[protocol.PeerLeft](env)
+		s.mu.Lock()
+		hs := s.hostSessions[pl.SessionID]
+		delete(s.hostSessions, pl.SessionID)
+		isCli := s.cliSess != nil && s.cliSess.id == pl.SessionID
+		s.mu.Unlock()
+		if hs != nil {
+			if hs.forwarder != nil {
+				_ = hs.forwarder.Close()
+			}
+			if hs.node != nil {
+				hs.node.Close()
+			}
+			s.log("info", "Гость вышел: "+hs.clientName)
+		}
+		if isCli {
+			s.DisconnectClient()
+			s.log("warn", "Хост отключился: "+pl.Reason)
+		}
+		s.emitSnapshot()
+
+	case protocol.TypeKicked:
+		k, _ := protocol.DecodePayload[protocol.Kicked](env)
+		s.DisconnectClient()
+		s.log("warn", "Вы отключены хостом: "+k.Reason)
+
+	case protocol.TypeError:
+		em, _ := protocol.DecodePayload[protocol.ErrorMsg](env)
+		s.log("error", "Сервер: "+em.Message)
+		s.mu.RLock()
+		hasPendingCli := s.cliSess != nil && s.cliSess.id == 0 && s.cliSess.stage == "connecting_tunnel"
+		s.mu.RUnlock()
+		if hasPendingCli {
+			s.setClientError(em.Message)
+		}
+	}
+}
+
+func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
+	if !s.IsHostingActive() {
+		if err := s.StartHosting(); err != nil {
+			_ = s.sendWS(protocol.TypeKickGuest, protocol.KickGuest{SessionID: pj.SessionID, Reason: err.Error()})
+			return
+		}
+	}
+	kp, err := tunnel.GenerateWGKeyPair()
+	if err != nil {
+		return
+	}
+
+	node, err := tunnel.NewWgNode(tunnel.WgNodeConfig{
+		LocalTunIP: tunnel.TunnelHostIP,
+		MTU:        tunnel.TunnelMTU,
+		KeyPair:    kp,
+		PeerPubHex: pj.ClientWGPub,
+		Obfs:       pj.Obfs,
+		Bind: tunnel.MagicBindConfig{
+			SessionID:      pj.SessionID,
+			RelayTokenHex:  pj.Relay.RelayToken,
+			RelayUDPAddr:   pj.Relay.UDPAddr,
+			WSSFallbackURL: pj.Relay.WSSFallbackURL,
+			PreferRelay:    s.cfg.PreferRelay,
+		},
+	})
+	if err != nil {
+		s.log("error", "Ошибка запуска туннеля хоста: "+err.Error())
+		return
+	}
+
+	basePort := pj.HostBasePort
+	if basePort < 1029 {
+		basePort = s.cfg.HostBasePort
+	}
+	fwd, err := tunnel.StartHostForwarder(s.ctx, node.Net(), netip.MustParseAddr(tunnel.TunnelHostIP), basePort, "127.0.0.1")
+	if err != nil {
+		node.Close()
+		s.log("error", "Ошибка HostForwarder: "+err.Error())
+		return
+	}
+
+	cands := node.LocalCandidates(s.ctx)
+	node.SetPeerCandidates(pj.Candidates)
+
+	s.mu.Lock()
+	s.hostSessions[pj.SessionID] = &hostSession{
+		id:         pj.SessionID,
+		clientID:   pj.ClientID,
+		clientName: pj.ClientName,
+		preset:     pj.Preset,
+		node:       node,
+		forwarder:  fwd,
+		lastSample: time.Now(),
+	}
+	s.mu.Unlock()
+
+	_ = s.sendWS(protocol.TypeUpdateCandidates, protocol.UpdateCandidates{
+		SessionID:  pj.SessionID,
+		WGPubKey:   kp.PublicHex,
+		Candidates: cands,
+	})
+	s.log("info", fmt.Sprintf("Подключается: %s (%s)", pj.ClientName, pj.Preset))
+	s.emitSnapshot()
+}
+
+func (s *WarpLinkService) handleHostPairRequest(pr protocol.PairRequest) {
+	s.mu.RLock()
+	hs := s.hostSessions[pr.SessionID]
+	proc := s.hostProc
+	s.mu.RUnlock()
+	if hs == nil || proc == nil {
+		_ = s.sendWS(protocol.TypePairReady, protocol.PairReady{
+			SessionID: pr.SessionID,
+			OK:        false,
+			Error:     "host engine not ready",
+		})
+		return
+	}
+
+	api := proc.API()
+	before, _ := api.ListClients(s.ctx)
+	beforeSet := make(map[string]bool, len(before))
+	for _, c := range before {
+		beforeSet[c.UUID] = true
+	}
+
+	if err := api.SubmitPIN(s.ctx, pr.PIN, pr.ClientName); err != nil {
+		_ = s.sendWS(protocol.TypePairReady, protocol.PairReady{
+			SessionID: pr.SessionID,
+			OK:        false,
+			Error:     err.Error(),
+		})
+		return
+	}
+
+	// Best-effort locate newly paired client UUID and apply Apollo permissions.
+	var foundUUID string
+	for i := 0; i < 20; i++ {
+		time.Sleep(250 * time.Millisecond)
+		after, err := api.ListClients(s.ctx)
+		if err != nil {
+			continue
+		}
+		for _, c := range after {
+			if !beforeSet[c.UUID] {
+				foundUUID = c.UUID
+				break
+			}
+		}
+		if foundUUID != "" {
+			break
+		}
+	}
+	if foundUUID != "" {
+		_, _ = api.ApplyPermissions(s.ctx, foundUUID, hs.preset)
+	}
+
+	s.mu.Lock()
+	if cur := s.hostSessions[pr.SessionID]; cur != nil {
+		cur.paired = true
+		cur.clientUUID = foundUUID
+	}
+	s.mu.Unlock()
+
+	_ = s.sendWS(protocol.TypePairReady, protocol.PairReady{
+		SessionID:  pr.SessionID,
+		OK:         true,
+		AppName:    s.cfg.HostAppName,
+		ClientUUID: foundUUID,
+	})
+	s.log("info", "Авто-спаривание выполнено для "+pr.ClientName)
+	s.emitSnapshot()
+}
+
+func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
+	s.mu.Lock()
+	cs := s.cliSess
+	if cs == nil {
+		s.mu.Unlock()
+		return
+	}
+	cs.id = rm.SessionID
+	cs.hostName = rm.HostName
+	cs.basePort = rm.HostBasePort
+	cs.appName = rm.AppName
+	if cs.appName == "" {
+		cs.appName = "Desktop"
+	}
+	cs.stage = "connecting_tunnel"
+	kp := cs.keyPair
+	s.mu.Unlock()
+	s.emitSnapshot()
+
+	if kp.PrivateHex == "" {
+		var err error
+		kp, err = tunnel.GenerateWGKeyPair()
+		if err != nil {
+			s.setClientError(err.Error())
+			return
+		}
+	}
+
+	node, err := tunnel.NewWgNode(tunnel.WgNodeConfig{
+		LocalTunIP: tunnel.TunnelClientIP,
+		MTU:        tunnel.TunnelMTU,
+		KeyPair:    kp,
+		PeerPubHex: rm.HostWGPub,
+		Obfs:       rm.Obfs,
+		Bind: tunnel.MagicBindConfig{
+			SessionID:      rm.SessionID,
+			RelayTokenHex:  rm.Relay.RelayToken,
+			RelayUDPAddr:   rm.Relay.UDPAddr,
+			WSSFallbackURL: rm.Relay.WSSFallbackURL,
+			PreferRelay:    s.cfg.PreferRelay,
+		},
+	})
+	if err != nil {
+		s.setClientError("Ошибка запуска туннеля: " + err.Error())
+		return
+	}
+
+	cands := node.LocalCandidates(s.ctx)
+	_ = s.sendWS(protocol.TypeUpdateCandidates, protocol.UpdateCandidates{
+		SessionID:  rm.SessionID,
+		WGPubKey:   kp.PublicHex,
+		Candidates: cands,
+	})
+
+	s.mu.Lock()
+	if s.cliSess != cs {
+		s.mu.Unlock()
+		node.Close()
+		return
+	}
+	cs.node = node
+	s.mu.Unlock()
+
+	// Wait for host WG public key & candidates.
+	if rm.HostWGPub == "" {
+		select {
+		case uc := <-cs.peerReady:
+			if uc.WGPubKey != "" {
+				if err := node.SetPeer(uc.WGPubKey); err != nil {
+					s.setClientError("SetPeer failed: " + err.Error())
+					return
+				}
+			}
+			node.SetPeerCandidates(uc.Candidates)
+		case <-time.After(12 * time.Second):
+			s.setClientError("Таймаут ответа от хоста")
+			return
+		}
+	} else {
+		node.SetPeerCandidates(rm.Candidates)
+	}
+
+	proxy, err := tunnel.StartClientProxy(s.ctx, node.Net(), netip.MustParseAddr(tunnel.TunnelHostIP), rm.HostBasePort, "")
+	if err != nil {
+		s.setClientError("Ошибка локального прокси: " + err.Error())
+		return
+	}
+
+	s.mu.Lock()
+	if s.cliSess != cs {
+		s.mu.Unlock()
+		_ = proxy.Close()
+		node.Close()
+		return
+	}
+	cs.proxy = proxy
+	cs.localIP = proxy.LocalIP()
+	cs.stage = "pairing"
+	s.mu.Unlock()
+	s.emitSnapshot()
+
+	// Wait for AmneziaWG tunnel readiness before pairing.
+	time.Sleep(600 * time.Millisecond)
+
+	// Zero-touch auto-pairing: run Moonlight pair --pin and send PIN via signaling in parallel.
+	pin := random4DigitPIN()
+	pairErrCh := make(chan error, 1)
+	go func() {
+		pairErrCh <- s.moonlight.Pair(s.ctx, proxy.LocalIP(), rm.HostBasePort, pin)
+	}()
+
+	time.Sleep(250 * time.Millisecond)
+	_ = s.sendWS(protocol.TypePairRequest, protocol.PairRequest{
+		SessionID:  rm.SessionID,
+		PIN:        pin,
+		ClientName: s.cfg.DeviceName,
+	})
+
+	// Wait for either Moonlight pair completion or error (best-effort if already paired).
+	select {
+	case err := <-pairErrCh:
+		if err != nil {
+			s.log("warn", "Предупреждение pairing (возможно уже спарено): "+err.Error())
+		}
+	case <-time.After(15 * time.Second):
+	}
+
+	s.mu.Lock()
+	if s.cliSess != cs {
+		s.mu.Unlock()
+		return
+	}
+	cs.stage = "streaming"
+	s.mu.Unlock()
+	s.emitSnapshot()
+	s.log("info", fmt.Sprintf("Запуск Moonlight -> %s:%d (%s)", proxy.LocalIP(), rm.HostBasePort, cs.appName))
+
+	cmd, err := s.moonlight.StartStream(s.ctx, engine.StreamOptions{
+		HostAddr: proxy.LocalIP(),
+		BasePort: rm.HostBasePort,
+		AppName:  cs.appName,
+		Preset:   s.cfg.Stream,
+	})
+	if err != nil {
+		s.setClientError(err.Error())
+		return
+	}
+	go func() {
+		_ = cmd.Wait()
+		s.mu.Lock()
+		same := s.cliSess == cs
+		s.mu.Unlock()
+		if same {
+			s.DisconnectClient()
+			s.log("info", "Сессия стриминга завершена")
+		}
+	}()
+}
+
+func (s *WarpLinkService) statsLoop() {
+	defer s.wg.Done()
+	t := time.NewTicker(1 * time.Second)
+	pingTicker := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	defer pingTicker.Stop()
+
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-pingTicker.C:
+			s.mu.Lock()
+			ok := s.serverOK
+			if ok {
+				s.lastPingAt = time.Now()
+			}
+			s.mu.Unlock()
+			if ok {
+				_ = s.sendWS(protocol.TypePing, nil)
+			}
+		case <-t.C:
+			now := time.Now()
+			changed := false
+			s.mu.Lock()
+			for _, hs := range s.hostSessions {
+				if hs.node == nil {
+					continue
+				}
+				bs := hs.node.Stats()
+				dt := now.Sub(hs.lastSample).Seconds()
+				if dt > 0.2 {
+					hs.txMbps = float64(bs.TxBytes-hs.lastTx) * 8 / (dt * 1_000_000)
+					hs.rxMbps = float64(bs.RxBytes-hs.lastRx) * 8 / (dt * 1_000_000)
+					hs.lastTx = bs.TxBytes
+					hs.lastRx = bs.RxBytes
+					hs.lastSample = now
+					changed = true
+				}
+			}
+			if s.cliSess != nil && s.cliSess.node != nil {
+				bs := s.cliSess.node.Stats()
+				dt := now.Sub(s.cliSess.lastSample).Seconds()
+				if dt > 0.2 {
+					s.cliSess.txMbps = float64(bs.TxBytes-s.cliSess.lastTx) * 8 / (dt * 1_000_000)
+					s.cliSess.rxMbps = float64(bs.RxBytes-s.cliSess.lastRx) * 8 / (dt * 1_000_000)
+					s.cliSess.lastTx = bs.TxBytes
+					s.cliSess.lastRx = bs.RxBytes
+					s.cliSess.lastSample = now
+					changed = true
+				}
+			}
+			s.mu.Unlock()
+			if changed {
+				s.emitSnapshot()
+			}
+		}
+	}
+}
+
+func random4DigitPIN() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(10000))
+	if err != nil {
+		return "4821"
+	}
+	return fmt.Sprintf("%04d", n.Int64())
+}

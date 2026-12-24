@@ -1,0 +1,9 @@
+dist/
+bin/
+*.exe
+*.tmp
+node_modules/
+frontend/dist/
+frontend/node_modules/
+.DS_Store
+Thumbs.db

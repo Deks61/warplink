@@ -1,0 +1,370 @@
+package protocol
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math/big"
+)
+
+// Envelope is the top-level JSON message exchanged over WSS signaling.
+type Envelope struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+func Encode(msgType string, payload any) ([]byte, error) {
+	var raw json.RawMessage
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		raw = b
+	}
+	return json.Marshal(Envelope{Type: msgType, Payload: raw})
+}
+
+func DecodePayload[T any](env Envelope) (T, error) {
+	var out T
+	if len(env.Payload) == 0 {
+		return out, nil
+	}
+	err := json.Unmarshal(env.Payload, &out)
+	return out, err
+}
+
+// Message types
+const (
+	TypeAuthChallenge       = "auth_challenge"
+	TypeAuthResponse        = "auth_response"
+	TypeAuthOK              = "auth_ok"
+	TypeError               = "error"
+	TypePing                = "ping"
+	TypePong                = "pong"
+	TypeHostStatusUpdate    = "host_status_update"
+	TypeHostListUpdate      = "host_list_update"
+	TypeConnectPersonalHost = "connect_personal_host"
+	TypeCreateRoom          = "create_room"
+	TypeRoomCreated         = "room_created"
+	TypeCloseRoom           = "close_room"
+	TypeRoomClosed          = "room_closed"
+	TypeJoinRoom            = "join_room"
+	TypeRoomMatched         = "room_matched"
+	TypePeerJoined          = "peer_joined"
+	TypePeerLeft            = "peer_left"
+	TypeUpdateCandidates    = "update_candidates"
+	TypePairRequest         = "pair_request"
+	TypePairReady           = "pair_ready"
+	TypeKickGuest           = "kick_guest"
+	TypeKicked              = "kicked"
+)
+
+type PermissionPreset string
+
+const (
+	PermViewOnly    PermissionPreset = "view_only"
+	PermCoopGamepad PermissionPreset = "coop_gamepad"
+	PermFullControl PermissionPreset = "full_control"
+)
+
+func (p PermissionPreset) Valid() bool {
+	switch p {
+	case PermViewOnly, PermCoopGamepad, PermFullControl:
+		return true
+	default:
+		return false
+	}
+}
+
+type ErrorMsg struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type AuthChallenge struct {
+	Nonce string `json:"nonce"` // hex-encoded 32 random bytes
+}
+
+type AuthResponse struct {
+	DeviceID     string `json:"device_id"`
+	DeviceName   string `json:"device_name"`
+	PublicKey    string `json:"public_key"` // base64 Ed25519 pubkey
+	Signature    string `json:"signature"`  // base64 Ed25519 signature of nonce bytes
+	OwnerHash    string `json:"owner_hash"` // SHA-256 hex of shared owner token
+	GPU          string `json:"gpu,omitempty"`
+	HostReady    bool   `json:"host_ready"`
+	HostBasePort int    `json:"host_base_port"`
+	EngineName   string `json:"engine_name,omitempty"`
+}
+
+type AuthOK struct {
+	DeviceID   string `json:"device_id"`
+	UDPAddr    string `json:"udp_addr"`
+	ServerTime int64  `json:"server_time"`
+}
+
+type HostStatusUpdate struct {
+	HostReady    bool   `json:"host_ready"`
+	HostBasePort int    `json:"host_base_port"`
+	GPU          string `json:"gpu,omitempty"`
+	EngineName   string `json:"engine_name,omitempty"`
+	DeviceName   string `json:"device_name,omitempty"`
+}
+
+type HostInfo struct {
+	DeviceID     string `json:"device_id"`
+	DeviceName   string `json:"device_name"`
+	GPU          string `json:"gpu,omitempty"`
+	Online       bool   `json:"online"`
+	HostReady    bool   `json:"host_ready"`
+	HostBasePort int    `json:"host_base_port"`
+	EngineName   string `json:"engine_name,omitempty"`
+}
+
+type HostListUpdate struct {
+	Hosts []HostInfo `json:"hosts"`
+}
+
+// ObfsConfig defines AmneziaWG obfuscation parameters generated per session.
+type ObfsConfig struct {
+	Jc   int    `json:"jc"`
+	Jmin int    `json:"jmin"`
+	Jmax int    `json:"jmax"`
+	S1   int    `json:"s1"`
+	S2   int    `json:"s2"`
+	H1   uint32 `json:"h1"`
+	H2   uint32 `json:"h2"`
+	H3   uint32 `json:"h3"`
+	H4   uint32 `json:"h4"`
+}
+
+// GenerateObfsConfig returns safe randomized AmneziaWG parameters:
+// - H1..H4 are distinct values > 4 (avoiding standard WireGuard types 1..4)
+// - S1+56 != S2 (per AmneziaWG invariant: 148+S1 != 92+S2)
+// - Small padding (S1/S2 <= 64, Jmax <= 80) to keep MTU safely inside 1360 B.
+func GenerateObfsConfig() (ObfsConfig, error) {
+	randRange := func(min, max int) (int, error) {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(max-min+1)))
+		if err != nil {
+			return 0, err
+		}
+		return min + int(n.Int64()), nil
+	}
+	randU32 := func(used map[uint32]bool) (uint32, error) {
+		var buf [4]byte
+		for {
+			if _, err := rand.Read(buf[:]); err != nil {
+				return 0, err
+			}
+			v := binary.LittleEndian.Uint32(buf[:])
+			if v > 100 && v < 0x7FFFFFFF && !used[v] {
+				used[v] = true
+				return v, nil
+			}
+		}
+	}
+
+	jc, err := randRange(3, 5)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	jmin, err := randRange(24, 48)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	jmax, err := randRange(jmin+8, 80)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	s1, err := randRange(16, 48)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	s2, err := randRange(16, 48)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	if s1+56 == s2 {
+		s2 += 4
+	}
+
+	used := make(map[uint32]bool, 4)
+	h1, err := randU32(used)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	h2, err := randU32(used)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	h3, err := randU32(used)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+	h4, err := randU32(used)
+	if err != nil {
+		return ObfsConfig{}, err
+	}
+
+	return ObfsConfig{
+		Jc:   jc,
+		Jmin: jmin,
+		Jmax: jmax,
+		S1:   s1,
+		S2:   s2,
+		H1:   h1,
+		H2:   h2,
+		H3:   h3,
+		H4:   h4,
+	}, nil
+}
+
+type RelayConfig struct {
+	SessionID      uint32 `json:"session_id"`
+	RelayToken     string `json:"relay_token"` // hex HMAC-SHA256 bound to session+role
+	UDPAddr        string `json:"udp_addr"`
+	WSSFallbackURL string `json:"wss_fallback_url"`
+	Role           string `json:"role"` // "host" or "client"
+}
+
+type CreateRoom struct {
+	Preset       PermissionPreset `json:"preset"`
+	MaxGuests    int              `json:"max_guests,omitempty"`
+	HostBasePort int              `json:"host_base_port"`
+	AppName      string           `json:"app_name,omitempty"`
+}
+
+type RoomCreated struct {
+	RoomCode  string           `json:"room_code"`
+	Preset    PermissionPreset `json:"preset"`
+	ExpiresAt int64            `json:"expires_at"`
+}
+
+type CloseRoom struct {
+	RoomCode string `json:"room_code"`
+}
+
+type RoomClosed struct {
+	RoomCode string `json:"room_code"`
+	Reason   string `json:"reason"`
+}
+
+type JoinRoom struct {
+	RoomCode   string   `json:"room_code"`
+	WGPubKey   string   `json:"wg_pub_key"`
+	Candidates []string `json:"candidates"`
+	ClientName string   `json:"client_name"`
+}
+
+type ConnectPersonalHost struct {
+	TargetDeviceID string   `json:"target_device_id"`
+	WGPubKey       string   `json:"wg_pub_key"`
+	Candidates     []string `json:"candidates"`
+	ClientName     string   `json:"client_name"`
+}
+
+type PeerJoined struct {
+	SessionID    uint32           `json:"session_id"`
+	RoomCode     string           `json:"room_code,omitempty"`
+	IsPersonal   bool             `json:"is_personal"`
+	ClientID     string           `json:"client_id"`
+	ClientName   string           `json:"client_name"`
+	Preset       PermissionPreset `json:"preset"`
+	ClientWGPub  string           `json:"client_wg_pub"`
+	Candidates   []string         `json:"candidates"`
+	Obfs         ObfsConfig       `json:"obfs"`
+	Relay        RelayConfig      `json:"relay"`
+	HostBasePort int              `json:"host_base_port"`
+}
+
+type RoomMatched struct {
+	SessionID    uint32           `json:"session_id"`
+	RoomCode     string           `json:"room_code,omitempty"`
+	IsPersonal   bool             `json:"is_personal"`
+	HostID       string           `json:"host_id"`
+	HostName     string           `json:"host_name"`
+	HostBasePort int              `json:"host_base_port"`
+	AppName      string           `json:"app_name"`
+	Preset       PermissionPreset `json:"preset"`
+	HostWGPub    string           `json:"host_wg_pub"`
+	Candidates   []string         `json:"candidates"`
+	Obfs         ObfsConfig       `json:"obfs"`
+	Relay        RelayConfig      `json:"relay"`
+}
+
+type UpdateCandidates struct {
+	SessionID  uint32   `json:"session_id"`
+	WGPubKey   string   `json:"wg_pub_key,omitempty"`
+	Candidates []string `json:"candidates"`
+}
+
+type PairRequest struct {
+	SessionID  uint32 `json:"session_id"`
+	PIN        string `json:"pin"`
+	ClientName string `json:"client_name"`
+}
+
+type PairReady struct {
+	SessionID  uint32 `json:"session_id"`
+	OK         bool   `json:"ok"`
+	AppName    string `json:"app_name"`
+	Error      string `json:"error,omitempty"`
+	ClientUUID string `json:"client_uuid,omitempty"`
+}
+
+type PeerLeft struct {
+	SessionID uint32 `json:"session_id"`
+	PeerID    string `json:"peer_id"`
+	Reason    string `json:"reason"`
+}
+
+type KickGuest struct {
+	SessionID uint32 `json:"session_id"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type Kicked struct {
+	SessionID uint32 `json:"session_id"`
+	Reason    string `json:"reason"`
+}
+
+// UDP wire framing constants shared between server relay and client MagicBind.
+const (
+	UDPMagicSTUNProbe = "WLSTUN01" // 8 bytes + 4-byte nonce -> server replies UDPMagicSTUNResp + nonce + ip:port
+	UDPMagicSTUNResp  = "WLSTUNOK" // 8 bytes + 4-byte nonce + UTF-8 ip:port
+	UDPMagicRelayReg  = "WLREG001" // 8 bytes + 4-byte BE sessionID + 32-byte raw HMAC token
+	UDPMagicRelayOK   = "WLREGOK1" // 8 bytes + 4-byte BE sessionID
+	UDPMagicPunch     = "WLPUNCH1" // 8 bytes + 4-byte BE sessionID + 4-byte nonce
+	UDPMagicPong      = "WLPONG01" // 8 bytes + 4-byte BE sessionID + 4-byte nonce
+)
+
+// FormatRoomCode formats a 6-digit string as XXX-XXX.
+func FormatRoomCode(digits string) string {
+	clean := NormalizeRoomCode(digits)
+	if len(clean) == 6 {
+		return clean[:3] + "-" + clean[3:]
+	}
+	return digits
+}
+
+// NormalizeRoomCode strips dashes and spaces from a room code.
+func NormalizeRoomCode(code string) string {
+	out := make([]byte, 0, len(code))
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if c >= '0' && c <= '9' {
+			out = append(out, c)
+		}
+	}
+	return string(out)
+}
+
+func GenerateRoomCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%03d-%03d", n.Int64()/1000, n.Int64()%1000), nil
+}
