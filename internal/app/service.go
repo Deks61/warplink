@@ -1554,72 +1554,79 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 		return
 	}
 
-	// Zero-touch auto-pairing: run Moonlight pair --pin and send PIN via signaling in parallel.
-	// The host retries POST /api/pin until Moonlight opens its pairing handshake.
-	pin := random4DigitPIN()
-	pairCtx, pairCancel := context.WithTimeout(csCtx, 20*time.Second)
-	defer pairCancel()
+	// Skip pairing completely if Moonlight is already paired with this host.
+	// This avoids re-triggering Apollo's browser popup (https://localhost:<port+1>/pin#PIN)
+	// on every reconnect and starts streaming immediately.
+	if s.moonlight.IsPaired(csCtx, proxy.LocalIP(), rm.HostBasePort) {
+		s.log("info", "Хост уже спарен, пропускаю pairing и запускаю стрим...")
+	} else {
+		// Zero-touch auto-pairing: run Moonlight pair --pin and send PIN via signaling in parallel.
+		// The host retries POST /api/pin until Moonlight opens its pairing handshake.
+		pin := random4DigitPIN()
+		pairCtx, pairCancel := context.WithTimeout(csCtx, 20*time.Second)
+		defer pairCancel()
 
-	pairErrCh := make(chan error, 1)
-	go func() {
-		pairErrCh <- s.moonlight.Pair(pairCtx, proxy.LocalIP(), rm.HostBasePort, pin)
-	}()
+		pairErrCh := make(chan error, 1)
+		go func() {
+			pairErrCh <- s.moonlight.Pair(pairCtx, proxy.LocalIP(), rm.HostBasePort, pin)
+		}()
 
-	select {
-	case <-csCtx.Done():
-		return
-	case <-time.After(350 * time.Millisecond):
-	}
-	_ = s.sendWS(protocol.TypePairRequest, protocol.PairRequest{
-		SessionID:  rm.SessionID,
-		PIN:        pin,
-		ClientName: s.cfg.DeviceName,
-	})
-
-	// Wait for Moonlight pair result OR host PairReady{OK:true}.
-	// Moonlight-qt 6.2 CLI `pair` may stay in its Qt event loop after pairchallenge completes,
-	// so once the host confirms PairReady{OK:true} (new client saved in Apollo), we give Moonlight
-	// a brief grace period to flush Moonlight.ini, then cancel the pair process and start streaming.
-	var pairErr error
-	var hostConfirmed bool
-	var gotPairResult bool
-	for !gotPairResult {
 		select {
 		case <-csCtx.Done():
 			return
-		case pr := <-cs.pairDone:
-			if pr.OK {
-				hostConfirmed = true
-				s.log("info", "Хост подтвердил авто-спаривание, запускаю стрим...")
-				select {
-				case err := <-pairErrCh:
-					pairErr = err
-				case <-time.After(1200 * time.Millisecond):
-					pairCancel()
-				case <-csCtx.Done():
-					return
-				}
-				gotPairResult = true
-			} else {
-				s.log("warn", "Хост не смог подтвердить PIN: "+pr.Error)
-			}
-		case err := <-pairErrCh:
-			pairErr = err
-			gotPairResult = true
-		case <-pairCtx.Done():
-			pairErr = fmt.Errorf("таймаут авто-спаривания (20с)")
-			gotPairResult = true
+		case <-time.After(350 * time.Millisecond):
 		}
-	}
+		_ = s.sendWS(protocol.TypePairRequest, protocol.PairRequest{
+			SessionID:  rm.SessionID,
+			PIN:        pin,
+			ClientName: s.cfg.DeviceName,
+		})
 
-	if pairErr != nil && !hostConfirmed {
-		low := strings.ToLower(pairErr.Error())
-		alreadyPaired := strings.Contains(low, "already paired") || strings.Contains(low, "уже")
-		if !alreadyPaired {
-			s.setClientError("Авто-спаривание не удалось: " + pairErr.Error())
-			return
+		// Wait for Moonlight pair result OR host PairReady{OK:true}.
+		// Moonlight-qt 6.2 CLI `pair` may stay in its Qt event loop after pairchallenge completes,
+		// so once the host confirms PairReady{OK:true} (new client saved in Apollo), we give Moonlight
+		// a brief grace period to flush Moonlight.ini, then cancel the pair process and start streaming.
+		var pairErr error
+		var hostConfirmed bool
+		var gotPairResult bool
+		for !gotPairResult {
+			select {
+			case <-csCtx.Done():
+				return
+			case pr := <-cs.pairDone:
+				if pr.OK {
+					hostConfirmed = true
+					s.log("info", "Хост подтвердил авто-спаривание, запускаю стрим...")
+					select {
+					case err := <-pairErrCh:
+						pairErr = err
+					case <-time.After(1200 * time.Millisecond):
+						pairCancel()
+					case <-csCtx.Done():
+						return
+					}
+					gotPairResult = true
+				} else {
+					s.log("warn", "Хост не смог подтвердить PIN: "+pr.Error)
+				}
+			case err := <-pairErrCh:
+				pairErr = err
+				gotPairResult = true
+			case <-pairCtx.Done():
+				pairErr = fmt.Errorf("таймаут авто-спаривания (20с)")
+				gotPairResult = true
+			}
 		}
-		s.log("info", "Хост уже спарен, запускаю стрим...")
+
+		if pairErr != nil && !hostConfirmed {
+			low := strings.ToLower(pairErr.Error())
+			alreadyPaired := strings.Contains(low, "already paired") || strings.Contains(low, "уже")
+			if !alreadyPaired {
+				s.setClientError("Авто-спаривание не удалось: " + pairErr.Error())
+				return
+			}
+			s.log("info", "Хост уже спарен, запускаю стрим...")
+		}
 	}
 
 	s.mu.Lock()

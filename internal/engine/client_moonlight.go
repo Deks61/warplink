@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/local/warplink/internal/auth"
 )
@@ -154,6 +155,23 @@ func (m *MoonlightRunner) NewPairCmd(ctx context.Context, hostAddr string, baseP
 	cmd.Dir = m.runtimeDir
 	hideConsole(cmd)
 	return cmd, nil
+}
+
+// IsPaired checks whether Moonlight is already paired with hostAddr:basePort
+// by running `Moonlight.exe list <target>` silently. Returns true on exit 0.
+func (m *MoonlightRunner) IsPaired(ctx context.Context, hostAddr string, basePort int) bool {
+	if !m.IsInstalled() {
+		return false
+	}
+	if err := m.EnsurePortableMarker(); err != nil {
+		return false
+	}
+	lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(lctx, m.exePath, "list", formatTarget(hostAddr, basePort))
+	cmd.Dir = m.runtimeDir
+	hideConsole(cmd)
+	return cmd.Run() == nil
 }
 
 func (m *MoonlightRunner) Pair(ctx context.Context, hostAddr string, basePort int, pin string) error {
