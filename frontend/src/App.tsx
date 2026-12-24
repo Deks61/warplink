@@ -33,6 +33,7 @@ import type {
   RouteMode,
   SettingsDTO,
   SetupProgressEvent,
+  UpdateInfo,
 } from './types';
 
 type Tab = 'pcs' | 'coop' | 'runtime' | 'settings';
@@ -140,6 +141,7 @@ export default function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [pingTest, setPingTest] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 
   const notify = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -161,6 +163,10 @@ export default function App() {
         setDraftSettings(s.settings);
       })
       .catch((e) => notify('err', String(e)));
+
+    AppAPI.checkUpdate()
+      .then((u) => setUpdateInfo(u))
+      .catch(() => {});
 
     const offSnap = onEvent<AppSnapshot>('app:snapshot', (s) => {
       if (!s) return;
@@ -249,11 +255,42 @@ export default function App() {
           </div>
           <span className="text-xs font-semibold tracking-wide text-textMain">WarpLink</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-textMuted font-mono">
-            AWG • Zero-Touch
+            {updateInfo?.current_version || 'v0.1.3'}
           </span>
         </div>
 
         <div className="flex items-center gap-0.5 wails-no-drag">
+          {updateInfo?.available ? (
+            <button
+              disabled={busy === 'update'}
+              onClick={() => runAction('update', () => AppAPI.applyUpdate())}
+              className="mr-1.5 px-2.5 h-6 rounded-md bg-ok hover:bg-ok/90 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors"
+              title={`Обновить до ${updateInfo.latest_version}`}
+            >
+              <Download className="w-3 h-3" />
+              {busy === 'update' ? 'Обновляем…' : `Обновить до ${updateInfo.latest_version}`}
+            </button>
+          ) : (
+            <button
+              disabled={busy === 'check-upd'}
+              onClick={() =>
+                runAction('check-upd', async () => {
+                  const u = await AppAPI.checkUpdate();
+                  setUpdateInfo(u);
+                  if (u.available) {
+                    notify('ok', `Доступна новая версия ${u.latest_version}!`);
+                  } else {
+                    notify('ok', `Установлена последняя версия (${u.current_version})`);
+                  }
+                })
+              }
+              title="Проверить обновления"
+              className="mr-1 px-2 h-7 flex items-center gap-1 rounded text-[11px] text-textMuted hover:bg-white/10 hover:text-textMain transition-colors"
+            >
+              <RefreshCw className={`w-3 h-3 ${busy === 'check-upd' ? 'animate-spin' : ''}`} />
+              <span>Обновить</span>
+            </button>
+          )}
           <button
             onClick={() => setShowLogs((v) => !v)}
             title="Журнал событий"

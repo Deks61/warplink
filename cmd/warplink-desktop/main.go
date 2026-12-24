@@ -16,6 +16,8 @@ import (
 )
 
 func main() {
+	app.CleanupOldExecutable()
+
 	baseDir, err := auth.DefaultDir()
 	if err != nil {
 		log.Fatalf("resolve data dir: %v", err)

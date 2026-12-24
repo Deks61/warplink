@@ -5,6 +5,7 @@ import type {
   RuntimeStatus,
   SettingsDTO,
   SetupProgressEvent,
+  UpdateInfo,
 } from './types';
 
 const SERVICE = 'github.com/local/warplink/internal/app.WarpLinkService';
@@ -75,6 +76,10 @@ export const AppAPI = {
   getSettings: () => call<SettingsDTO>('GetSettings'),
   saveSettings: (s: SettingsDTO) => call<SettingsDTO>('SaveSettings', s),
   regenerateOwnerToken: () => call<string>('RegenerateOwnerToken'),
+
+  // Self-updater
+  checkUpdate: () => call<UpdateInfo>('CheckUpdate'),
+  applyUpdate: () => call<void>('ApplyUpdate'),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {

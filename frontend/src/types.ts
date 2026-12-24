@@ -114,6 +114,15 @@ export interface LogEntry {
   message: string;
 }
 
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  available: boolean;
+  download_url: string;
+  release_url: string;
+  notes: string;
+}
+
 export interface AppSnapshot {
   server: ServerStatus;
   local_server: LocalServerStatus;
