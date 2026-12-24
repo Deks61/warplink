@@ -314,7 +314,7 @@ func (h *HostProcess) Start(ctx context.Context) error {
 		credFile = filepath.Join(h.hostDir, "sunshine_state.json")
 	}
 	if _, err := os.Stat(credFile); os.IsNotExist(err) {
-		credCmd := exec.CommandContext(ctx, h.exePath, h.confPath, "--creds", h.opts.AdminUser, h.opts.AdminPass)
+		credCmd := exec.CommandContext(ctx, h.exePath, "--creds", h.opts.AdminUser, h.opts.AdminPass, h.confPath)
 		credCmd.Dir = filepath.Dir(h.exePath)
 		hideConsole(credCmd)
 		_ = credCmd.Run()

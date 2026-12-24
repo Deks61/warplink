@@ -169,10 +169,11 @@ type WarpLinkService struct {
 	reconnectCh  chan struct{}
 	myHosts      []protocol.HostInfo
 
-	hostProc   *engine.HostProcess
-	hosting    bool
-	hostEngine string
-	hostErr    string
+	hostProc       *engine.HostProcess
+	hosting        bool
+	hostEngine     string
+	hostActivePort int
+	hostErr        string
 
 	roomActive    bool
 	roomCode      string
@@ -550,6 +551,8 @@ func (s *WarpLinkService) StartHosting() error {
 		return err
 	}
 
+	basePort = tunnel.PickFreeHostBasePort(basePort)
+
 	s.log("info", fmt.Sprintf("Запуск хоста %s на порту %d...", rt.ActiveHostEngine, basePort))
 	proc := engine.NewHostProcess(rt.ActiveHostPath, rt.ActiveHostEngine, s.rt.HostDir(), engine.HostConfigOptions{
 		BasePort:   basePort,
@@ -571,6 +574,7 @@ func (s *WarpLinkService) StartHosting() error {
 	s.hostProc = proc
 	s.hosting = true
 	s.hostEngine = rt.ActiveHostEngine
+	s.hostActivePort = basePort
 	s.hostErr = ""
 	s.mu.Unlock()
 
@@ -779,9 +783,16 @@ func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName s
 	if appName == "" {
 		appName = s.cfg.HostAppName
 	}
+	s.mu.RLock()
+	activePort := s.hostActivePort
+	if activePort < 1029 {
+		activePort = s.cfg.HostBasePort
+	}
+	s.mu.RUnlock()
+
 	err := s.sendWS(protocol.TypeCreateRoom, protocol.CreateRoom{
 		Preset:       preset,
-		HostBasePort: s.cfg.HostBasePort,
+		HostBasePort: activePort,
 		AppName:      appName,
 	})
 	if err != nil {

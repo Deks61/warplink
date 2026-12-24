@@ -117,7 +117,7 @@ func LoadOrCreate(path string) (*Config, error) {
 		PublicKeyB64:    base64.StdEncoding.EncodeToString(pub),
 		OwnerToken:      "wl-" + hex.EncodeToString(ownerBuf[:]),
 		ServerURL:       "ws://127.0.0.1:8080/ws",
-		HostBasePort:    47989,
+		HostBasePort:    48200,
 		HostEngineMode:  "auto",
 		HostAppName:     "Desktop",
 		Stream:          DefaultStreamPreset(),
@@ -133,8 +133,9 @@ func LoadOrCreate(path string) (*Config, error) {
 
 func (c *Config) normalize() bool {
 	changed := false
-	if c.HostBasePort < 1029 || c.HostBasePort > 65500 {
-		c.HostBasePort = 47989
+	// Migrate legacy default 47989 -> 48200 so WarpLink never clashes with system ApolloService.
+	if c.HostBasePort < 1029 || c.HostBasePort > 65500 || c.HostBasePort == 47989 {
+		c.HostBasePort = 48200
 		changed = true
 	}
 	if c.HostEngineMode == "" {

@@ -107,7 +107,7 @@ function createDemoSnapshot(): AppSnapshot {
       device_name: 'WarpLink-PC',
       owner_token: 'wl-preview',
       server_url: 'ws://127.0.0.1:8080/ws',
-      host_base_port: 47989,
+      host_base_port: 48200,
       host_engine_mode: 'auto',
       host_app_name: 'Desktop',
       prefer_relay: false,

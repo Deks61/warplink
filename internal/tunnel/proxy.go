@@ -78,7 +78,23 @@ func PickFreeLoopback(basePort int) (string, error) {
 			return ip, nil
 		}
 	}
-	return "", fmt.Errorf("no free loopback address in 127.0.0.2..254 for base port %d", basePort)
+	return "", fmt.Errorf("порт %d занят на этом ПК (обычно фоновой службой ApolloService) — останови ApolloService или попроси друга обновиться до v0.1.1 (порт 48200)", basePort)
+}
+
+// PickFreeHostBasePort finds a free basePort (starting from preferred, stepping +50)
+// whose TCP (0, -5, +1, +21) and UDP (+9..+11) ports are all available on 0.0.0.0.
+func PickFreeHostBasePort(preferred int) int {
+	if preferred < 1029 || preferred > 65000 {
+		preferred = 48200
+	}
+	for port := preferred; port <= 65000; port += 50 {
+		tcpPorts, udpPorts := GameStreamPorts(port)
+		tcpPorts = append(tcpPorts, port+1) // Web UI / REST API port
+		if canBindAll("0.0.0.0", tcpPorts, udpPorts) {
+			return port
+		}
+	}
+	return preferred
 }
 
 func canBindAll(ip string, tcpPorts, udpPorts []int) bool {
