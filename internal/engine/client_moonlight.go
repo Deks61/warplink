@@ -112,6 +112,9 @@ func BuildStreamArgs(opts StreamOptions) []string {
 	// Keep Moonlight UDP packet size safely below our 1360 B AmneziaWG netstack MTU.
 	args = append(args, "--packet-size", "1200")
 	args = append(args, "--quit-after")
+	// Keep host speakers/headphones active (Parsec-like co-op/screen-share) so Apollo
+	// does not switch Windows default audio to Steam Streaming Speakers and mute the host.
+	args = append(args, "--audio-on-host")
 
 	if p.MultiController {
 		args = append(args, "--multi-controller")

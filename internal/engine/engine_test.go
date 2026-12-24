@@ -106,7 +106,7 @@ func TestApolloClientAndConfig(t *testing.T) {
 		BasePort: 48200,
 		HostDir:  `C:\WarpLink\host`,
 	})
-	for _, want := range []string{"port = 48200", "origin_web_ui_allowed = pc", "upnp = disabled", "file_state =", "file_apps =", "pkey =", "cert =", "log_path ="} {
+	for _, want := range []string{"port = 48200", "origin_web_ui_allowed = pc", "upnp = disabled", "keep_sink_default = disabled", "file_state =", "file_apps =", "pkey =", "cert =", "log_path ="} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("config missing %q:\n%s", want, conf)
 		}
@@ -154,7 +154,7 @@ func TestMoonlightArgsAndPortableDir(t *testing.T) {
 		},
 	})
 	joined := strings.Join(sargs, " ")
-	for _, want := range []string{"stream", "--1080", "--fps 120", "--bitrate 40000", "--video-codec HEVC", "--packet-size 1200", "--quit-after", "--multi-controller", "127.0.0.2:48100 Desktop"} {
+	for _, want := range []string{"stream", "--1080", "--fps 120", "--bitrate 40000", "--video-codec HEVC", "--packet-size 1200", "--quit-after", "--audio-on-host", "--multi-controller", "127.0.0.2:48100 Desktop"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("stream args missing %q: %s", want, joined)
 		}
