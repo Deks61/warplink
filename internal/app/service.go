@@ -9,11 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/local/warplink/internal/audio"
 	"github.com/local/warplink/internal/auth"
 	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
@@ -22,16 +25,18 @@ import (
 )
 
 type GuestInfo struct {
-	SessionID  uint32                    `json:"session_id"`
-	ClientID   string                    `json:"client_id"`
-	ClientName string                    `json:"client_name"`
-	Preset     protocol.PermissionPreset `json:"preset"`
-	RouteMode  tunnel.RouteMode          `json:"route_mode"`
-	RTTMs      float64                   `json:"rtt_ms"`
-	TxMbps     float64                   `json:"tx_mbps"`
-	RxMbps     float64                   `json:"rx_mbps"`
-	Paired     bool                      `json:"paired"`
-	ClientUUID string                    `json:"client_uuid,omitempty"`
+	SessionID    uint32                    `json:"session_id"`
+	ClientID     string                    `json:"client_id"`
+	ClientName   string                    `json:"client_name"`
+	Preset       protocol.PermissionPreset `json:"preset"`
+	Perms        protocol.GuestPermissions `json:"perms"`
+	CanEditPerms bool                      `json:"can_edit_perms"`
+	RouteMode    tunnel.RouteMode          `json:"route_mode"`
+	RTTMs        float64                   `json:"rtt_ms"`
+	TxMbps       float64                   `json:"tx_mbps"`
+	RxMbps       float64                   `json:"rx_mbps"`
+	Paired       bool                      `json:"paired"`
+	ClientUUID   string                    `json:"client_uuid,omitempty"`
 }
 
 type RoomState struct {
@@ -79,9 +84,10 @@ type SettingsDTO struct {
 	ServerURL      string            `json:"server_url"`
 	HostBasePort   int               `json:"host_base_port"`
 	HostEngineMode string            `json:"host_engine_mode"`
-	HostAppName    string            `json:"host_app_name"`
-	PreferRelay    bool              `json:"prefer_relay"`
-	Stream         auth.StreamPreset `json:"stream"`
+	HostAppName       string            `json:"host_app_name"`
+	PreferRelay       bool              `json:"prefer_relay"`
+	EchoCancelDiscord bool              `json:"echo_cancel_discord"`
+	Stream            auth.StreamPreset `json:"stream"`
 }
 
 type SetupProgressEvent struct {
@@ -104,9 +110,10 @@ type AppSnapshot struct {
 	HostError   string               `json:"host_error,omitempty"`
 	MyHosts     []protocol.HostInfo  `json:"my_hosts"`
 	Room        RoomState            `json:"room"`
-	Client      ClientSessionState   `json:"client"`
-	Runtime     engine.RuntimeStatus `json:"runtime"`
-	Settings    SettingsDTO          `json:"settings"`
+	Client      ClientSessionState     `json:"client"`
+	EchoCancel  audio.EchoCancelStatus `json:"echo_cancel"`
+	Runtime     engine.RuntimeStatus   `json:"runtime"`
+	Settings    SettingsDTO            `json:"settings"`
 }
 
 type hostSession struct {
@@ -114,6 +121,7 @@ type hostSession struct {
 	clientID   string
 	clientName string
 	preset     protocol.PermissionPreset
+	perms      protocol.GuestPermissions
 	node       *tunnel.WgNode
 	forwarder  *tunnel.HostForwarder
 	paired     bool
@@ -153,9 +161,10 @@ type EventEmitter func(name string, data any)
 // WarpLinkService is the Wails v3 bound service backing the desktop UI.
 type WarpLinkService struct {
 	cfg       *auth.Config
-	rt        *engine.RuntimeManager
-	moonlight *engine.MoonlightRunner
-	emit      EventEmitter
+	rt         *engine.RuntimeManager
+	moonlight  *engine.MoonlightRunner
+	echoCancel *audio.EchoCanceller
+	emit       EventEmitter
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -183,6 +192,7 @@ type WarpLinkService struct {
 	roomPreset    protocol.PermissionPreset
 	roomExpiresAt int64
 	hostSessions  map[uint32]*hostSession
+	peerMap       map[string]string // clientID -> Apollo client UUID
 
 	cliSess    *clientSession
 	lastLogMu  sync.Mutex
@@ -199,14 +209,59 @@ type WarpLinkService struct {
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 	rt := engine.NewRuntimeManager(baseDir)
 	ctx, cancel := context.WithCancel(context.Background())
-	return &WarpLinkService{
+	s := &WarpLinkService{
 		cfg:          cfg,
 		rt:           rt,
 		moonlight:    engine.NewMoonlightRunner(rt.MoonlightDir()),
+		echoCancel:   audio.NewEchoCanceller(rt.HostDir()),
 		ctx:          ctx,
 		cancel:       cancel,
 		reconnectCh:  make(chan struct{}, 1),
 		hostSessions: make(map[uint32]*hostSession),
+		peerMap:      make(map[string]string),
+	}
+	s.loadPeerMap()
+	return s
+}
+
+func (s *WarpLinkService) peerMapPath() string {
+	return filepath.Join(s.rt.HostDir(), "peer_map.json")
+}
+
+func (s *WarpLinkService) loadPeerMap() {
+	data, err := os.ReadFile(s.peerMapPath())
+	if err != nil {
+		return
+	}
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err == nil && m != nil {
+		s.peerMap = m
+	}
+}
+
+func (s *WarpLinkService) savePeerMapLocked() {
+	_ = os.MkdirAll(s.rt.HostDir(), 0o700)
+	b, err := json.MarshalIndent(s.peerMap, "", "  ")
+	if err == nil {
+		_ = os.WriteFile(s.peerMapPath(), b, 0o600)
+	}
+}
+
+func (s *WarpLinkService) reconcileEchoCancel() {
+	s.mu.RLock()
+	enabled := s.cfg.EchoCancelDiscord
+	wantActive := enabled && s.hosting && len(s.hostSessions) > 0
+	s.mu.RUnlock()
+
+	if wantActive {
+		if err := s.echoCancel.Start(); err != nil {
+			s.log("warn", "Подавление эха Discord не запустилось: "+err.Error())
+		} else {
+			st := s.echoCancel.Status(true)
+			s.log("info", fmt.Sprintf("Подавление эха Discord активно (%s → %s)", st.VirtualDeviceName, st.RealDeviceName))
+		}
+	} else {
+		s.echoCancel.Stop()
 	}
 }
 
@@ -279,22 +334,25 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 	}
 
 	guests := make([]GuestInfo, 0, len(s.hostSessions))
+	canEdit := s.hostEngine == "apollo"
 	for _, hs := range s.hostSessions {
 		var bs tunnel.BindStats
 		if hs.node != nil {
 			bs = hs.node.Stats()
 		}
 		guests = append(guests, GuestInfo{
-			SessionID:  hs.id,
-			ClientID:   hs.clientID,
-			ClientName: hs.clientName,
-			Preset:     hs.preset,
-			RouteMode:  bs.RouteMode,
-			RTTMs:      bs.RTTMs,
-			TxMbps:     hs.txMbps,
-			RxMbps:     hs.rxMbps,
-			Paired:     hs.paired,
-			ClientUUID: hs.clientUUID,
+			SessionID:    hs.id,
+			ClientID:     hs.clientID,
+			ClientName:   hs.clientName,
+			Preset:       hs.preset,
+			Perms:        hs.perms,
+			CanEditPerms: canEdit,
+			RouteMode:    bs.RouteMode,
+			RTTMs:        bs.RTTMs,
+			TxMbps:       hs.txMbps,
+			RxMbps:       hs.rxMbps,
+			Paired:       hs.paired,
+			ClientUUID:   hs.clientUUID,
 		})
 	}
 
@@ -363,23 +421,25 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 			ExpiresAt:    s.roomExpiresAt,
 			Guests:       guests,
 		},
-		Client:   cliState,
-		Runtime:  st,
-		Settings: s.settingsDTO(),
+		Client:     cliState,
+		EchoCancel: s.echoCancel.Status(s.cfg.EchoCancelDiscord),
+		Runtime:    st,
+		Settings:   s.settingsDTO(),
 	}
 }
 
 func (s *WarpLinkService) settingsDTO() SettingsDTO {
 	return SettingsDTO{
-		DeviceID:       s.cfg.DeviceID(),
-		DeviceName:     s.cfg.DeviceName,
-		OwnerToken:     s.cfg.OwnerToken,
-		ServerURL:      s.cfg.ServerURL,
-		HostBasePort:   s.cfg.HostBasePort,
-		HostEngineMode: s.cfg.HostEngineMode,
-		HostAppName:    s.cfg.HostAppName,
-		PreferRelay:    s.cfg.PreferRelay,
-		Stream:         s.cfg.Stream,
+		DeviceID:          s.cfg.DeviceID(),
+		DeviceName:        s.cfg.DeviceName,
+		OwnerToken:        s.cfg.OwnerToken,
+		ServerURL:         s.cfg.ServerURL,
+		HostBasePort:      s.cfg.HostBasePort,
+		HostEngineMode:    s.cfg.HostEngineMode,
+		HostAppName:       s.cfg.HostAppName,
+		PreferRelay:       s.cfg.PreferRelay,
+		EchoCancelDiscord: s.cfg.EchoCancelDiscord,
+		Stream:            s.cfg.Stream,
 	}
 }
 
@@ -413,6 +473,8 @@ func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
 		s.cfg.HostAppName = dto.HostAppName
 	}
 	s.cfg.PreferRelay = dto.PreferRelay
+	s.cfg.EchoCancelDiscord = dto.EchoCancelDiscord
+	s.cfg.EchoCancelConfigured = true
 	if dto.Stream.Resolution != "" {
 		s.cfg.Stream = dto.Stream
 	}
@@ -422,6 +484,7 @@ func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
 	if err != nil {
 		return out, err
 	}
+	s.reconcileEchoCancel()
 	s.log("info", "Настройки сохранены")
 	if serverChanged || ownerChanged {
 		s.ReconnectServer()
@@ -639,6 +702,7 @@ func (s *WarpLinkService) StopHosting() {
 	if proc != nil {
 		proc.Stop()
 	}
+	s.reconcileEchoCancel()
 	_ = s.sendWS(protocol.TypeHostStatusUpdate, protocol.HostStatusUpdate{
 		HostReady:    false,
 		HostBasePort: s.cfg.HostBasePort,
@@ -889,8 +953,230 @@ func (s *WarpLinkService) KickGuest(sessionID uint32) error {
 		}
 		s.log("info", "Гость отключён: "+hs.clientName)
 	}
+	s.reconcileEchoCancel()
 	s.emitSnapshot()
 	return nil
+}
+
+// SetEchoCancelDiscord toggles built-in Parsec-style Discord echo cancellation at runtime.
+func (s *WarpLinkService) SetEchoCancelDiscord(enabled bool) error {
+	s.mu.Lock()
+	s.cfg.EchoCancelDiscord = enabled
+	s.cfg.EchoCancelConfigured = true
+	err := s.cfg.Save()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.reconcileEchoCancel()
+	s.emitSnapshot()
+	return nil
+}
+
+// SetRoomPreset updates the default permission preset for subsequent guests without closing the room.
+func (s *WarpLinkService) SetRoomPreset(preset protocol.PermissionPreset) error {
+	if !preset.Valid() {
+		return fmt.Errorf("неизвестный пресет прав: %s", preset)
+	}
+	s.mu.Lock()
+	s.roomPreset = preset
+	s.mu.Unlock()
+	s.emitSnapshot()
+	return nil
+}
+
+// UpdateGuestPermissions updates a connected guest's Gamepad/Keyboard/Mouse permissions LIVE
+// during an active Apollo streaming session without disconnecting or restarting the stream.
+func (s *WarpLinkService) UpdateGuestPermissions(sessionID uint32, perms protocol.GuestPermissions) error {
+	s.mu.Lock()
+	hs := s.hostSessions[sessionID]
+	proc := s.hostProc
+	if hs == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("сессия гостя не найдена")
+	}
+	hs.perms = perms
+	hs.preset = protocol.PresetFromPermissions(perms)
+	knownUUID := hs.clientUUID
+	if knownUUID == "" {
+		knownUUID = s.peerMap[hs.clientID]
+	}
+	clientID := hs.clientID
+	clientName := hs.clientName
+	s.mu.Unlock()
+
+	if proc == nil {
+		s.emitSnapshot()
+		return fmt.Errorf("хост-движок не запущен")
+	}
+
+	api := proc.API()
+	clients, err := api.ListClients(s.ctx)
+	if err != nil {
+		s.emitSnapshot()
+		return fmt.Errorf("не удалось получить список клиентов Apollo: %w", err)
+	}
+	matched, ok := s.matchApolloClientLockedCheck(clients, knownUUID, clientName, sessionID)
+	if !ok {
+		s.emitSnapshot()
+		return fmt.Errorf("клиент %s ещё не определился в Apollo — подожди пару секунд", clientName)
+	}
+
+	mask := engine.ApolloPermMaskForGuest(perms)
+	applied, err := api.UpdateClientPermissions(s.ctx, matched, mask)
+	if err != nil {
+		s.emitSnapshot()
+		return fmt.Errorf("ошибка обновления прав Apollo: %w", err)
+	}
+	if !applied {
+		s.emitSnapshot()
+		return fmt.Errorf("живое изменение прав доступно только на Apollo (не Sunshine)")
+	}
+
+	s.mu.Lock()
+	if cur := s.hostSessions[sessionID]; cur != nil {
+		cur.clientUUID = matched.UUID
+		cur.paired = true
+	}
+	if clientID != "" && matched.UUID != "" {
+		s.peerMap[clientID] = matched.UUID
+		s.savePeerMapLocked()
+	}
+	s.mu.Unlock()
+
+	s.log("info", fmt.Sprintf("Права %s: 🎮%s ⌨️%s 🖱️%s", clientName, boolMark(perms.Gamepad), boolMark(perms.Keyboard), boolMark(perms.Mouse)))
+	s.emitSnapshot()
+	return nil
+}
+
+func boolMark(v bool) string {
+	if v {
+		return "✓"
+	}
+	return "✕"
+}
+
+func (s *WarpLinkService) matchApolloClientLockedCheck(clients []engine.PairedClient, knownUUID, clientName string, sessionID uint32) (engine.PairedClient, bool) {
+	if knownUUID != "" {
+		for _, c := range clients {
+			if c.UUID == knownUUID {
+				return c, true
+			}
+		}
+	}
+	s.mu.RLock()
+	usedUUIDs := make(map[string]bool)
+	for sid, hs := range s.hostSessions {
+		if sid != sessionID && hs.clientUUID != "" {
+			usedUUIDs[hs.clientUUID] = true
+		}
+	}
+	s.mu.RUnlock()
+
+	var connectedUnclaimed []engine.PairedClient
+	for _, c := range clients {
+		if c.Connected && !usedUUIDs[c.UUID] {
+			if strings.EqualFold(strings.TrimSpace(c.Name), strings.TrimSpace(clientName)) {
+				return c, true
+			}
+			connectedUnclaimed = append(connectedUnclaimed, c)
+		}
+	}
+	if len(connectedUnclaimed) == 1 {
+		return connectedUnclaimed[0], true
+	}
+	for _, c := range clients {
+		if !usedUUIDs[c.UUID] && strings.EqualFold(strings.TrimSpace(c.Name), strings.TrimSpace(clientName)) {
+			return c, true
+		}
+	}
+	return engine.PairedClient{}, false
+}
+
+func (s *WarpLinkService) syncGuestApolloPermissions(sessionID uint32) {
+	s.mu.RLock()
+	hs := s.hostSessions[sessionID]
+	proc := s.hostProc
+	if hs == nil || proc == nil {
+		s.mu.RUnlock()
+		return
+	}
+	knownUUID := hs.clientUUID
+	if knownUUID == "" {
+		knownUUID = s.peerMap[hs.clientID]
+	}
+	clientName := hs.clientName
+	clientID := hs.clientID
+	perms := hs.perms
+	s.mu.RUnlock()
+
+	api := proc.API()
+	if knownUUID != "" {
+		if clients, err := api.ListClients(s.ctx); err == nil {
+			for _, c := range clients {
+				if c.UUID == knownUUID {
+					if applied, _ := api.UpdateClientPermissions(s.ctx, c, engine.ApolloPermMaskForGuest(perms)); applied {
+						s.mu.Lock()
+						if cur := s.hostSessions[sessionID]; cur != nil {
+							cur.paired = true
+							cur.clientUUID = c.UUID
+						}
+						s.mu.Unlock()
+						s.log("info", fmt.Sprintf("Применены права для %s (🎮%s ⌨️%s 🖱️%s)", clientName, boolMark(perms.Gamepad), boolMark(perms.Keyboard), boolMark(perms.Mouse)))
+						s.emitSnapshot()
+						return
+					}
+				}
+			}
+		}
+	}
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(600 * time.Millisecond):
+		}
+		s.mu.RLock()
+		hs = s.hostSessions[sessionID]
+		proc = s.hostProc
+		if hs == nil || proc == nil {
+			s.mu.RUnlock()
+			return
+		}
+		knownUUID = hs.clientUUID
+		perms = hs.perms
+		s.mu.RUnlock()
+
+		clients, err := proc.API().ListClients(s.ctx)
+		if err != nil {
+			continue
+		}
+		matched, ok := s.matchApolloClientLockedCheck(clients, knownUUID, clientName, sessionID)
+		if !ok {
+			continue
+		}
+		if !matched.Connected && knownUUID == "" {
+			continue
+		}
+		applied, err := proc.API().UpdateClientPermissions(s.ctx, matched, engine.ApolloPermMaskForGuest(perms))
+		if err == nil && applied {
+			s.mu.Lock()
+			if cur := s.hostSessions[sessionID]; cur != nil {
+				cur.paired = true
+				cur.clientUUID = matched.UUID
+			}
+			if clientID != "" {
+				s.peerMap[clientID] = matched.UUID
+				s.savePeerMapLocked()
+			}
+			s.mu.Unlock()
+			s.log("info", fmt.Sprintf("Применены права для %s (🎮%s ⌨️%s 🖱️%s)", clientName, boolMark(perms.Gamepad), boolMark(perms.Keyboard), boolMark(perms.Mouse)))
+			s.emitSnapshot()
+			return
+		}
+	}
 }
 
 func (s *WarpLinkService) ConnectPersonalHost(deviceID string) error {
@@ -1285,6 +1571,7 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 			s.DisconnectClient()
 			s.log("warn", "Хост отключился: "+pl.Reason)
 		}
+		s.reconcileEchoCancel()
 		s.emitSnapshot()
 
 	case protocol.TypeKicked:
@@ -1350,11 +1637,14 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 	node.SetPeerCandidates(pj.Candidates)
 
 	s.mu.Lock()
+	knownUUID := s.peerMap[pj.ClientID]
 	s.hostSessions[pj.SessionID] = &hostSession{
 		id:         pj.SessionID,
 		clientID:   pj.ClientID,
 		clientName: pj.ClientName,
 		preset:     pj.Preset,
+		perms:      protocol.PermissionsForPreset(pj.Preset),
+		clientUUID: knownUUID,
 		node:       node,
 		forwarder:  fwd,
 		lastSample: time.Now(),
@@ -1366,6 +1656,8 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 		WGPubKey:   kp.PublicHex,
 		Candidates: cands,
 	})
+	go s.syncGuestApolloPermissions(pj.SessionID)
+	go s.reconcileEchoCancel()
 	s.log("info", fmt.Sprintf("Подключается: %s (%s)", pj.ClientName, pj.Preset))
 	s.emitSnapshot()
 }
@@ -1401,8 +1693,9 @@ func (s *WarpLinkService) handleHostPairRequest(pr protocol.PairRequest) {
 		return
 	}
 
-	// Best-effort locate newly paired client UUID and apply Apollo permissions.
-	var foundUUID string
+	// Locate newly paired (or connected) client UUID and apply full guest permissions.
+	var matched engine.PairedClient
+	var found bool
 	for i := 0; i < 20; i++ {
 		time.Sleep(250 * time.Millisecond)
 		after, err := api.ListClients(s.ctx)
@@ -1411,22 +1704,38 @@ func (s *WarpLinkService) handleHostPairRequest(pr protocol.PairRequest) {
 		}
 		for _, c := range after {
 			if !beforeSet[c.UUID] {
-				foundUUID = c.UUID
+				matched = c
+				found = true
 				break
 			}
 		}
-		if foundUUID != "" {
+		if !found {
+			matched, found = s.matchApolloClientLockedCheck(after, hs.clientUUID, pr.ClientName, pr.SessionID)
+		}
+		if found {
 			break
 		}
 	}
-	if foundUUID != "" {
-		_, _ = api.ApplyPermissions(s.ctx, foundUUID, hs.preset)
+	if found {
+		s.mu.RLock()
+		perms := hs.perms
+		if cur := s.hostSessions[pr.SessionID]; cur != nil {
+			perms = cur.perms
+		}
+		s.mu.RUnlock()
+		_, _ = api.UpdateClientPermissions(s.ctx, matched, engine.ApolloPermMaskForGuest(perms))
 	}
 
 	s.mu.Lock()
 	if cur := s.hostSessions[pr.SessionID]; cur != nil {
 		cur.paired = true
-		cur.clientUUID = foundUUID
+		if found {
+			cur.clientUUID = matched.UUID
+		}
+	}
+	if found && hs.clientID != "" {
+		s.peerMap[hs.clientID] = matched.UUID
+		s.savePeerMapLocked()
 	}
 	s.mu.Unlock()
 
@@ -1434,7 +1743,7 @@ func (s *WarpLinkService) handleHostPairRequest(pr protocol.PairRequest) {
 		SessionID:  pr.SessionID,
 		OK:         true,
 		AppName:    s.cfg.HostAppName,
-		ClientUUID: foundUUID,
+		ClientUUID: matched.UUID,
 	})
 	s.log("info", "Авто-спаривание выполнено для "+pr.ClientName)
 	s.emitSnapshot()

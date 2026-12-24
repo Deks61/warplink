@@ -50,8 +50,10 @@ type Config struct {
 	HostBasePort    int          `json:"host_base_port"`
 	HostEngineMode  string       `json:"host_engine_mode"` // "auto" | "apollo" | "sunshine"
 	HostAppName     string       `json:"host_app_name"`    // default "Desktop"
-	PreferRelay     bool         `json:"prefer_relay"`
-	Stream          StreamPreset `json:"stream"`
+	PreferRelay          bool         `json:"prefer_relay"`
+	EchoCancelDiscord    bool         `json:"echo_cancel_discord"`
+	EchoCancelConfigured bool         `json:"echo_cancel_configured"`
+	Stream               StreamPreset `json:"stream"`
 	ApolloAdminUser string       `json:"apollo_admin_user"`
 	ApolloAdminPass string       `json:"apollo_admin_pass"`
 	configPath      string
@@ -117,10 +119,12 @@ func LoadOrCreate(path string) (*Config, error) {
 		PublicKeyB64:    base64.StdEncoding.EncodeToString(pub),
 		OwnerToken:      "wl-" + hex.EncodeToString(ownerBuf[:]),
 		ServerURL:       "ws://127.0.0.1:8080/ws",
-		HostBasePort:    48200,
-		HostEngineMode:  "auto",
-		HostAppName:     "Desktop",
-		Stream:          DefaultStreamPreset(),
+		HostBasePort:         48200,
+		HostEngineMode:       "auto",
+		HostAppName:          "Desktop",
+		EchoCancelDiscord:    true,
+		EchoCancelConfigured: true,
+		Stream:               DefaultStreamPreset(),
 		ApolloAdminUser: "warplink",
 		ApolloAdminPass: hex.EncodeToString(passBuf[:]),
 		configPath:      path,
@@ -144,6 +148,11 @@ func (c *Config) normalize() bool {
 	}
 	if c.HostAppName == "" {
 		c.HostAppName = "Desktop"
+		changed = true
+	}
+	if !c.EchoCancelConfigured {
+		c.EchoCancelDiscord = true
+		c.EchoCancelConfigured = true
 		changed = true
 	}
 	if c.Stream.Resolution == "" {

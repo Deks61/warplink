@@ -1,6 +1,7 @@
 import { Call, Events, Window } from '@wailsio/runtime';
 import type {
   AppSnapshot,
+  GuestPermissions,
   PermissionPreset,
   RuntimeStatus,
   SettingsDTO,
@@ -59,6 +60,10 @@ export const AppAPI = {
   createRoom: (preset: PermissionPreset, appName: string) =>
     call<string>('CreateRoom', preset, appName),
   closeRoom: () => call<void>('CloseRoom'),
+  setRoomPreset: (preset: PermissionPreset) => call<void>('SetRoomPreset', preset),
+  updateGuestPermissions: (sessionId: number, perms: GuestPermissions) =>
+    call<void>('UpdateGuestPermissions', sessionId, perms),
+  setEchoCancelDiscord: (enabled: boolean) => call<void>('SetEchoCancelDiscord', enabled),
   kickGuest: (sessionId: number) => call<void>('KickGuest', sessionId),
 
   // Client controls

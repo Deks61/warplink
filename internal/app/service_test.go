@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/local/warplink/internal/auth"
+	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
 	"github.com/local/warplink/internal/server"
 )
@@ -164,5 +167,94 @@ func TestWaitForTunnelHTTP(t *testing.T) {
 	}
 	if hits.Load() < 3 {
 		t.Fatalf("expected >= 3 polls, got %d", hits.Load())
+	}
+}
+
+func TestGuestLivePermissionUpdateAndPeerMap(t *testing.T) {
+	var lastPerm uint32
+	var lastName string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "auth", Value: "tok", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": true,
+				"named_certs": []map[string]any{
+					{"uuid": "apollo-uuid-99", "name": "MEGATRON3000", "perm": "50331648", "connected": true},
+				},
+			})
+		case "/api/clients/update":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastName, _ = body["name"].(string)
+			lastPerm = uint32(body["perm"].(float64))
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	dir := t.TempDir()
+	cfg, err := auth.LoadOrCreate(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HostBasePort = port - 1
+	cfg.EchoCancelDiscord = false
+
+	svc := NewWarpLinkService(cfg, dir)
+	defer svc.cancel()
+
+	// Point hostProc at mock Apollo TLS server (no actual binary started).
+	hp := engine.NewHostProcess("", "apollo", svc.rt.HostDir(), engine.HostConfigOptions{
+		BasePort:  port - 1,
+		AdminUser: "warplink",
+		AdminPass: "secret",
+	})
+	svc.mu.Lock()
+	svc.hostProc = hp
+	svc.hosting = true
+	svc.hostEngine = "apollo"
+	svc.hostSessions[42] = &hostSession{
+		id:         42,
+		clientID:   "client-abc",
+		clientName: "MEGATRON3000",
+		preset:     protocol.PermCoopGamepad,
+		perms:      protocol.PermissionsForPreset(protocol.PermCoopGamepad),
+	}
+	svc.mu.Unlock()
+
+	// Live toggle to full control (gamepad + keyboard + mouse) discovers UUID via connected=true!
+	full := protocol.GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true}
+	if err := svc.UpdateGuestPermissions(42, full); err != nil {
+		t.Fatalf("UpdateGuestPermissions full failed: %v", err)
+	}
+	if lastName != "MEGATRON3000" {
+		t.Fatalf("expected name MEGATRON3000, got %q", lastName)
+	}
+	if lastPerm != engine.ApolloPermMaskForGuest(full) {
+		t.Fatalf("mask mismatch: got %#x want %#x", lastPerm, engine.ApolloPermMaskForGuest(full))
+	}
+
+	// Verify peer_map.json was persisted on disk.
+	pmBytes, err := os.ReadFile(svc.peerMapPath())
+	if err != nil || !strings.Contains(string(pmBytes), "apollo-uuid-99") {
+		t.Fatalf("expected peer_map.json to persist apollo-uuid-99, got %q err=%v", string(pmBytes), err)
+	}
+
+	// Live revoke keyboard & mouse (view + gamepad only).
+	gp := protocol.GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false}
+	if err := svc.UpdateGuestPermissions(42, gp); err != nil {
+		t.Fatalf("UpdateGuestPermissions gamepad failed: %v", err)
+	}
+	if lastPerm != engine.ApolloPermMaskForGuest(gp) {
+		t.Fatalf("mask mismatch after revoke: got %#x want %#x", lastPerm, engine.ApolloPermMaskForGuest(gp))
 	}
 }

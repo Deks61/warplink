@@ -12,11 +12,29 @@ export interface HostInfo {
   engine_name?: string;
 }
 
+export interface GuestPermissions {
+  gamepad: boolean;
+  keyboard: boolean;
+  mouse: boolean;
+}
+
+export interface EchoCancelStatus {
+  enabled: boolean;
+  active: boolean;
+  available: boolean;
+  real_device_name?: string;
+  virtual_device_name?: string;
+  pinned_apps?: string[];
+  error?: string;
+}
+
 export interface GuestInfo {
   session_id: number;
   client_id: string;
   client_name: string;
   preset: PermissionPreset;
+  perms: GuestPermissions;
+  can_edit_perms: boolean;
   route_mode: RouteMode;
   rtt_ms: number;
   tx_mbps: number;
@@ -92,6 +110,7 @@ export interface SettingsDTO {
   host_engine_mode: string;
   host_app_name: string;
   prefer_relay: boolean;
+  echo_cancel_discord: boolean;
   stream: StreamPreset;
 }
 
@@ -132,6 +151,7 @@ export interface AppSnapshot {
   my_hosts: HostInfo[];
   room: RoomState;
   client: ClientSessionState;
+  echo_cancel: EchoCancelStatus;
   runtime: RuntimeStatus;
   settings: SettingsDTO;
 }

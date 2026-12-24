@@ -36,19 +36,22 @@ const (
 	ApolloPermLaunch          uint32 = 0x04000000
 )
 
-func ApolloPermMaskForPreset(preset protocol.PermissionPreset) uint32 {
-	switch preset {
-	case protocol.PermViewOnly:
-		return ApolloPermList | ApolloPermView | ApolloPermLaunch
-	case protocol.PermCoopGamepad:
-		return ApolloPermList | ApolloPermView | ApolloPermLaunch | ApolloPermInputController
-	case protocol.PermFullControl:
-		return ApolloPermList | ApolloPermView | ApolloPermLaunch |
-			ApolloPermInputController | ApolloPermInputMouse | ApolloPermInputKbd |
-			ApolloPermClipboardSet | ApolloPermClipboardRead
-	default:
-		return ApolloPermList | ApolloPermView | ApolloPermLaunch | ApolloPermInputController
+func ApolloPermMaskForGuest(p protocol.GuestPermissions) uint32 {
+	mask := ApolloPermList | ApolloPermView | ApolloPermLaunch
+	if p.Gamepad {
+		mask |= ApolloPermInputController
 	}
+	if p.Mouse {
+		mask |= ApolloPermInputMouse | ApolloPermInputTouch | ApolloPermInputPen
+	}
+	if p.Keyboard {
+		mask |= ApolloPermInputKbd | ApolloPermClipboardSet | ApolloPermClipboardRead
+	}
+	return mask
+}
+
+func ApolloPermMaskForPreset(preset protocol.PermissionPreset) uint32 {
+	return ApolloPermMaskForGuest(protocol.PermissionsForPreset(preset))
 }
 
 type HostConfigOptions struct {
@@ -91,6 +94,9 @@ func GenerateSunshineConfig(opts HostConfigOptions) string {
 	fmt.Fprintf(&b, "system_tray = disabled\n")
 	fmt.Fprintf(&b, "install_steam_audio_drivers = disabled\n")
 	fmt.Fprintf(&b, "keep_sink_default = disabled\n")
+	fmt.Fprintf(&b, "mouse = enabled\n")
+	fmt.Fprintf(&b, "keyboard = enabled\n")
+	fmt.Fprintf(&b, "gamepad = enabled\n")
 	fmt.Fprintf(&b, "min_log_level = info\n")
 	fmt.Fprintf(&b, "credentials_file = %s\n", filepath.ToSlash(credFile))
 	fmt.Fprintf(&b, "file_state = %s\n", filepath.ToSlash(stateFile))
@@ -137,9 +143,14 @@ func (f *FlexUint32) UnmarshalJSON(data []byte) error {
 }
 
 type PairedClient struct {
-	UUID string     `json:"uuid"`
-	Name string     `json:"name"`
-	Perm FlexUint32 `json:"perm,omitempty"`
+	UUID                    string     `json:"uuid"`
+	Name                    string     `json:"name"`
+	Perm                    FlexUint32 `json:"perm,omitempty"`
+	Connected               bool       `json:"connected,omitempty"`
+	DisplayMode             string     `json:"display_mode,omitempty"`
+	AllowClientCommands     bool       `json:"allow_client_commands,omitempty"`
+	EnableLegacyOrdering    bool       `json:"enable_legacy_ordering,omitempty"`
+	AlwaysUseVirtualDisplay bool       `json:"always_use_virtual_display,omitempty"`
 }
 
 // ApolloClient talks to Apollo/Sunshine local HTTPS REST API on 127.0.0.1:<basePort+1>.
@@ -335,14 +346,28 @@ func (a *ApolloClient) ListClients(ctx context.Context) ([]PairedClient, error) 
 	return resp.NamedCerts, nil
 }
 
-// ApplyPermissions updates Apollo per-client permissions (returns false if host is vanilla Sunshine).
-func (a *ApolloClient) ApplyPermissions(ctx context.Context, clientUUID string, preset protocol.PermissionPreset) (applied bool, err error) {
-	mask := ApolloPermMaskForPreset(preset)
-	payload := map[string]any{
-		"uuid": clientUUID,
-		"perm": mask,
+// UpdateClientPermissions sends a full client record to Apollo's /api/clients/update
+// so existing fields (name, display_mode, command flags) are preserved instead of wiped.
+// Apollo applies the new permission mask immediately to any active streaming session.
+func (a *ApolloClient) UpdateClientPermissions(ctx context.Context, client PairedClient, mask uint32) (applied bool, err error) {
+	name := strings.TrimSpace(client.Name)
+	if name == "" {
+		name = "WarpLink Guest"
 	}
-	code, _, err := a.doJSON(ctx, http.MethodPost, "/api/clients/update", payload, nil)
+	payload := map[string]any{
+		"uuid":                       client.UUID,
+		"name":                       name,
+		"display_mode":               client.DisplayMode,
+		"allow_client_commands":      client.AllowClientCommands,
+		"enable_legacy_ordering":     client.EnableLegacyOrdering,
+		"always_use_virtual_display": client.AlwaysUseVirtualDisplay,
+		"perm":                       mask,
+	}
+	var resp struct {
+		Status bool   `json:"status"`
+		Error  string `json:"error,omitempty"`
+	}
+	code, body, err := a.doJSON(ctx, http.MethodPost, "/api/clients/update", payload, &resp)
 	if err != nil {
 		return false, err
 	}
@@ -350,9 +375,26 @@ func (a *ApolloClient) ApplyPermissions(ctx context.Context, clientUUID string, 
 		return false, nil
 	}
 	if code < 200 || code >= 300 {
-		return false, nil
+		return false, fmt.Errorf("update client HTTP %d: %s", code, strings.TrimSpace(string(body)))
+	}
+	if len(body) > 0 && strings.Contains(string(body), `"status":false`) {
+		return false, fmt.Errorf("update client rejected: %s", strings.TrimSpace(string(body)))
 	}
 	return true, nil
+}
+
+// ApplyPermissions updates Apollo per-client permissions (returns false if host is vanilla Sunshine).
+func (a *ApolloClient) ApplyPermissions(ctx context.Context, clientUUID string, preset protocol.PermissionPreset) (applied bool, err error) {
+	client := PairedClient{UUID: clientUUID, Name: "WarpLink Guest"}
+	if clients, err := a.ListClients(ctx); err == nil {
+		for _, c := range clients {
+			if c.UUID == clientUUID {
+				client = c
+				break
+			}
+		}
+	}
+	return a.UpdateClientPermissions(ctx, client, ApolloPermMaskForPreset(preset))
 }
 
 func (a *ApolloClient) UnpairClient(ctx context.Context, clientUUID string) error {

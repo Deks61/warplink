@@ -9,6 +9,10 @@ import {
   Check,
   Shield,
   Gamepad2,
+  Keyboard,
+  MousePointer2,
+  VolumeX,
+  Volume2,
   Eye,
   Wifi,
   WifiOff,
@@ -28,6 +32,8 @@ import {
 import { AppAPI, WindowControls, hasWailsRuntime, onEvent, onSetupProgress } from './api';
 import type {
   AppSnapshot,
+  GuestInfo,
+  GuestPermissions,
   LogEntry,
   PermissionPreset,
   RouteMode,
@@ -90,6 +96,11 @@ function createDemoSnapshot(): AppSnapshot {
       tx_mbps: 0,
       rx_mbps: 0,
     },
+    echo_cancel: {
+      enabled: true,
+      active: false,
+      available: false,
+    },
     runtime: {
       moonlight_installed: false,
       moonlight_path: '',
@@ -112,6 +123,7 @@ function createDemoSnapshot(): AppSnapshot {
       host_engine_mode: 'auto',
       host_app_name: 'Desktop',
       prefer_relay: false,
+      echo_cancel_discord: true,
       stream: {
         resolution: '1920x1080',
         fps: 60,
@@ -255,7 +267,7 @@ export default function App() {
           </div>
           <span className="text-xs font-semibold tracking-wide text-textMain">WarpLink</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-textMuted font-mono">
-            {updateInfo?.current_version || 'v0.1.3'}
+            {updateInfo?.current_version || 'v0.2.0'}
           </span>
         </div>
 
@@ -372,6 +384,47 @@ export default function App() {
 
         {/* Content Pane */}
         <main className="flex-1 overflow-y-auto p-5 space-y-5 relative">
+          {/* Global Live Connected Guests Bar (Parsec-style: visible on every tab while hosting) */}
+          {snap.room.guests.length > 0 && (
+            <div className="bg-elevated border border-ok/40 rounded-xl p-3.5 space-y-2.5 shadow-lg">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-ok flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-ok animate-pulse" />
+                  В эфире ({snap.room.guests.length}) — права меняются на лету
+                </div>
+                <button
+                  onClick={() => runAction('echo-toggle', () => AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord))}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                    snap.echo_cancel?.active
+                      ? 'bg-ok/15 border-ok/40 text-ok'
+                      : 'bg-panel border-borderSubtle text-textMuted hover:text-textMain'
+                  }`}
+                  title="Подавление эха Discord (как в Parsec)"
+                >
+                  {snap.echo_cancel?.active ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  {snap.echo_cancel?.active ? 'Discord заглушён для друга' : 'Эхо-подавление выкл.'}
+                </button>
+              </div>
+              <div className="space-y-2">
+                {snap.room.guests.map((g) => (
+                  <GuestLiveRow
+                    key={`top-${g.session_id}`}
+                    guest={g}
+                    busy={busy}
+                    onToggle={(perms) =>
+                      runAction(`perm-${g.session_id}`, () =>
+                        AppAPI.updateGuestPermissions(g.session_id, perms)
+                      )
+                    }
+                    onKick={() =>
+                      runAction(`kick-${g.session_id}`, () => AppAPI.kickGuest(g.session_id))
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Active Client Session Banner */}
           {snap.client.active && (
             <div className="bg-elevated border border-brand/40 rounded-xl p-4 flex items-center justify-between shadow-lg">
@@ -673,7 +726,12 @@ export default function App() {
                     return (
                       <button
                         key={key}
-                        onClick={() => setRoomPreset(key)}
+                        onClick={() => {
+                          setRoomPreset(key);
+                          if (snap.room.active) {
+                            runAction('room-preset', () => AppAPI.setRoomPreset(key), `Пресет для новых гостей: ${meta.label}`);
+                          }
+                        }}
                         className={`text-left p-3 rounded-xl border transition-all ${
                           active
                             ? 'bg-brand/15 border-brand text-textMain'
@@ -731,6 +789,58 @@ export default function App() {
                   </div>
                 )}
 
+                {/* Parsec-style Discord Echo Cancelling Card */}
+                <div className="bg-elevated border border-borderSubtle rounded-xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center border shrink-0 ${
+                        snap.echo_cancel?.active
+                          ? 'bg-ok/15 border-ok/40 text-ok'
+                          : snap.settings.echo_cancel_discord && snap.echo_cancel?.available
+                            ? 'bg-brand/15 border-brand/40 text-brand'
+                            : 'bg-panel border-borderSubtle text-textMuted'
+                      }`}
+                    >
+                      {snap.echo_cancel?.active || snap.settings.echo_cancel_discord ? (
+                        <VolumeX className="w-4 h-4" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold">Не передавать Discord другу (Echo Cancelling)</div>
+                      <div className="text-[11px] text-textMuted truncate">
+                        {snap.echo_cancel?.active
+                          ? `Активно • ${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name} (ты слышишь всё, друг — без Discord)`
+                          : !snap.settings.echo_cancel_discord
+                            ? 'Выключено — передаётся весь системный звук'
+                            : snap.echo_cancel?.available
+                              ? `Готово (${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name}) — включится само при заходе друга`
+                              : snap.echo_cancel?.error || 'Не найден Steam Streaming Speakers или VB-Cable'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    disabled={busy === 'echo-toggle'}
+                    onClick={() =>
+                      runAction(
+                        'echo-toggle',
+                        () => AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord),
+                        !snap.settings.echo_cancel_discord
+                          ? 'Подавление эха Discord включено'
+                          : 'Подавление эха Discord выключено'
+                      )
+                    }
+                    className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      snap.settings.echo_cancel_discord
+                        ? 'bg-ok/20 border-ok/50 text-ok hover:bg-ok/30'
+                        : 'bg-panel border-borderSubtle text-textMuted hover:border-brand/50 hover:text-textMain'
+                    }`}
+                  >
+                    {snap.settings.echo_cancel_discord ? 'Вкл' : 'Выкл'}
+                  </button>
+                </div>
+
                 {/* Active Guests List */}
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-textMuted uppercase tracking-wider">
@@ -741,37 +851,21 @@ export default function App() {
                       Пока никто не подключился
                     </div>
                   ) : (
-                    snap.room.guests.map((g) => {
-                      const rm = ROUTE_META[g.route_mode] ?? ROUTE_META.connecting;
-                      return (
-                        <div
-                          key={g.session_id}
-                          className="bg-elevated border border-borderSubtle rounded-lg p-3 flex items-center justify-between"
-                        >
-                          <div>
-                            <div className="text-sm font-semibold flex items-center gap-2">
-                              {g.client_name}
-                              <span className={`text-[10px] px-2 py-0.5 rounded-full border ${rm.bg} ${rm.color}`}>
-                                {rm.label}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-textMuted font-mono mt-0.5">
-                              {PRESET_META[g.preset]?.label} • RTT {g.rtt_ms.toFixed(1)} мс • ↑
-                              {g.tx_mbps.toFixed(1)} Mbps • {g.paired ? 'спарен' : 'спаривание…'}
-                            </div>
-                          </div>
-                          <button
-                            onClick={() =>
-                              runAction(`kick-${g.session_id}`, () => AppAPI.kickGuest(g.session_id))
-                            }
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-danger/15 border border-danger/40 text-danger hover:bg-danger hover:text-white text-xs font-semibold transition-colors"
-                          >
-                            <UserX className="w-3.5 h-3.5" />
-                            Кикнуть
-                          </button>
-                        </div>
-                      );
-                    })
+                    snap.room.guests.map((g) => (
+                      <GuestLiveRow
+                        key={g.session_id}
+                        guest={g}
+                        busy={busy}
+                        onToggle={(perms) =>
+                          runAction(`perm-${g.session_id}`, () =>
+                            AppAPI.updateGuestPermissions(g.session_id, perms)
+                          )
+                        }
+                        onKick={() =>
+                          runAction(`kick-${g.session_id}`, () => AppAPI.kickGuest(g.session_id))
+                        }
+                      />
+                    ))
                   )}
                 </div>
               </div>
@@ -927,6 +1021,21 @@ export default function App() {
                     </button>
                   </div>
                 </Field>
+
+                <div className="flex items-center justify-between pt-1">
+                  <div>
+                    <div className="text-xs font-medium">Подавление эха Discord (как в Parsec)</div>
+                    <div className="text-[11px] text-textMuted">
+                      Вырезает Discord/Telegram из стрима другу через виртуальный WASAPI-мост
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.echo_cancel_discord}
+                    onChange={(e) => setDraftSettings({ ...settings, echo_cancel_discord: e.target.checked })}
+                    className="w-4 h-4 accent-brand cursor-pointer"
+                  />
+                </div>
 
                 <div className="flex items-center justify-between pt-1">
                   <div>
@@ -1248,6 +1357,79 @@ function DriverPill({ name, installed, hint }: { name: string; installed: boolea
       >
         {installed ? 'OK' : 'Нет'}
       </span>
+    </div>
+  );
+}
+
+function GuestLiveRow({
+  guest,
+  busy,
+  onToggle,
+  onKick,
+}: {
+  guest: GuestInfo;
+  busy: string | null;
+  onToggle: (perms: GuestPermissions) => void;
+  onKick: () => void;
+}) {
+  const rm = ROUTE_META[guest.route_mode] ?? ROUTE_META.connecting;
+  const perms: GuestPermissions = guest.perms ?? { gamepad: true, keyboard: false, mouse: false };
+  const isBusy = busy === `perm-${guest.session_id}`;
+  const permItems: { key: keyof GuestPermissions; label: string; icon: typeof Gamepad2 }[] = [
+    { key: 'gamepad', label: 'Геймпад', icon: Gamepad2 },
+    { key: 'keyboard', label: 'Клава', icon: Keyboard },
+    { key: 'mouse', label: 'Мышь', icon: MousePointer2 },
+  ];
+
+  return (
+    <div className="bg-panel border border-borderSubtle rounded-lg p-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="min-w-0">
+        <div className="text-sm font-semibold flex items-center gap-2">
+          <span className="truncate">{guest.client_name}</span>
+          <span className={`text-[10px] px-2 py-0.5 rounded-full border ${rm.bg} ${rm.color}`}>
+            {rm.label}
+          </span>
+        </div>
+        <div className="text-[11px] text-textMuted font-mono mt-0.5">
+          RTT {guest.rtt_ms.toFixed(1)} мс • ↑{guest.tx_mbps.toFixed(1)} Mbps •{' '}
+          {guest.paired ? 'спарен' : 'синхронизация…'}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        {permItems.map((it) => {
+          const Icon = it.icon;
+          const active = perms[it.key];
+          return (
+            <button
+              key={it.key}
+              disabled={!guest.can_edit_perms || isBusy}
+              onClick={() => onToggle({ ...perms, [it.key]: !active })}
+              title={
+                guest.can_edit_perms
+                  ? `${active ? 'Забрать' : 'Выдать'} доступ: ${it.label}`
+                  : 'Живое изменение прав доступно только на Apollo'
+              }
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all disabled:opacity-40 ${
+                active
+                  ? 'bg-brand text-white border-brand shadow-sm shadow-brand/30'
+                  : 'bg-elevated border-borderSubtle text-textMuted hover:border-brand/50 hover:text-textMain'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{it.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          onClick={onKick}
+          className="ml-1 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-danger/15 border border-danger/40 text-danger hover:bg-danger hover:text-white text-[11px] font-semibold transition-colors"
+        >
+          <UserX className="w-3.5 h-3.5" />
+          Кикнуть
+        </button>
+      </div>
     </div>
   );
 }

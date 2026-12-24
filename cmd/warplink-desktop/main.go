@@ -7,9 +7,11 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/local/warplink"
 	"github.com/local/warplink/internal/app"
+	"github.com/local/warplink/internal/audio"
 	"github.com/local/warplink/internal/auth"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -22,6 +24,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve data dir: %v", err)
 	}
+	_ = audio.RestoreIfNeeded(filepath.Join(baseDir, "host"))
 	cfg, err := auth.LoadOrCreate("")
 	if err != nil {
 		log.Fatalf("load config: %v", err)

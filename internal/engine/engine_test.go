@@ -241,6 +241,60 @@ func TestApolloClientSubmitPINRetryAndFlexPerm(t *testing.T) {
 	}
 }
 
+func TestApolloUpdateClientPreservesFieldsAndFullInputMask(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "auth", Value: "tok", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/update":
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	parsed, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+	cli := NewApolloClient(port-1, "warplink", "secret")
+	ctx := context.Background()
+
+	pc := PairedClient{
+		UUID:                "uuid-friend",
+		Name:                "MEGATRON3000",
+		DisplayMode:         "1920x1080x60",
+		AllowClientCommands: true,
+	}
+	mask := ApolloPermMaskForGuest(protocol.GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true})
+	applied, err := cli.UpdateClientPermissions(ctx, pc, mask)
+	if err != nil || !applied {
+		t.Fatalf("UpdateClientPermissions: applied=%v err=%v", applied, err)
+	}
+	if gotBody["name"] != "MEGATRON3000" {
+		t.Fatalf("expected name preserved, got %v", gotBody["name"])
+	}
+	if gotBody["display_mode"] != "1920x1080x60" {
+		t.Fatalf("expected display_mode preserved, got %v", gotBody["display_mode"])
+	}
+	wantAll := ApolloPermList | ApolloPermView | ApolloPermLaunch |
+		ApolloPermInputController | ApolloPermInputMouse | ApolloPermInputTouch | ApolloPermInputPen |
+		ApolloPermInputKbd | ApolloPermClipboardSet | ApolloPermClipboardRead
+	if uint32(gotBody["perm"].(float64)) != wantAll {
+		t.Fatalf("unexpected full_control mask: got %#x want %#x", uint32(gotBody["perm"].(float64)), wantAll)
+	}
+
+	conf := GenerateSunshineConfig(HostConfigOptions{BasePort: 48200, HostDir: `C:\WarpLink\host`})
+	for _, want := range []string{"mouse = enabled", "keyboard = enabled", "gamepad = enabled"} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("sunshine.conf missing %q:\n%s", want, conf)
+		}
+	}
+}
+
 func TestLiveApolloHostStartIfInstalled(t *testing.T) {
 	exe := `C:\Program Files\Apollo\sunshine.exe`
 	if _, err := os.Stat(exe); err != nil {

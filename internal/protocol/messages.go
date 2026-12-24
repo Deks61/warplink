@@ -69,6 +69,38 @@ const (
 	PermFullControl PermissionPreset = "full_control"
 )
 
+type GuestPermissions struct {
+	Gamepad  bool `json:"gamepad"`
+	Keyboard bool `json:"keyboard"`
+	Mouse    bool `json:"mouse"`
+}
+
+func PermissionsForPreset(preset PermissionPreset) GuestPermissions {
+	switch preset {
+	case PermViewOnly:
+		return GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false}
+	case PermCoopGamepad:
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false}
+	case PermFullControl:
+		return GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true}
+	default:
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false}
+	}
+}
+
+func PresetFromPermissions(p GuestPermissions) PermissionPreset {
+	if p.Gamepad && p.Keyboard && p.Mouse {
+		return PermFullControl
+	}
+	if p.Gamepad && !p.Keyboard && !p.Mouse {
+		return PermCoopGamepad
+	}
+	if !p.Gamepad && !p.Keyboard && !p.Mouse {
+		return PermViewOnly
+	}
+	return PermFullControl
+}
+
 func (p PermissionPreset) Valid() bool {
 	switch p {
 	case PermViewOnly, PermCoopGamepad, PermFullControl:
