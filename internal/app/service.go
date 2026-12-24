@@ -1576,15 +1576,31 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 		ClientName: s.cfg.DeviceName,
 	})
 
-	// Wait for Moonlight pair result (and surface host PairReady failures if any).
+	// Wait for Moonlight pair result OR host PairReady{OK:true}.
+	// Moonlight-qt 6.2 CLI `pair` may stay in its Qt event loop after pairchallenge completes,
+	// so once the host confirms PairReady{OK:true} (new client saved in Apollo), we give Moonlight
+	// a brief grace period to flush Moonlight.ini, then cancel the pair process and start streaming.
 	var pairErr error
+	var hostConfirmed bool
 	var gotPairResult bool
 	for !gotPairResult {
 		select {
 		case <-csCtx.Done():
 			return
 		case pr := <-cs.pairDone:
-			if !pr.OK {
+			if pr.OK {
+				hostConfirmed = true
+				s.log("info", "Хост подтвердил авто-спаривание, запускаю стрим...")
+				select {
+				case err := <-pairErrCh:
+					pairErr = err
+				case <-time.After(1200 * time.Millisecond):
+					pairCancel()
+				case <-csCtx.Done():
+					return
+				}
+				gotPairResult = true
+			} else {
 				s.log("warn", "Хост не смог подтвердить PIN: "+pr.Error)
 			}
 		case err := <-pairErrCh:
@@ -1596,7 +1612,7 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 		}
 	}
 
-	if pairErr != nil {
+	if pairErr != nil && !hostConfirmed {
 		low := strings.ToLower(pairErr.Error())
 		alreadyPaired := strings.Contains(low, "already paired") || strings.Contains(low, "уже")
 		if !alreadyPaired {

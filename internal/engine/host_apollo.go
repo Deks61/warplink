@@ -88,6 +88,7 @@ func GenerateSunshineConfig(opts HostConfigOptions) string {
 	fmt.Fprintf(&b, "address_family = ipv4\n")
 	fmt.Fprintf(&b, "origin_web_ui_allowed = pc\n")
 	fmt.Fprintf(&b, "upnp = disabled\n")
+	fmt.Fprintf(&b, "system_tray = disabled\n")
 	fmt.Fprintf(&b, "min_log_level = info\n")
 	fmt.Fprintf(&b, "credentials_file = %s\n", filepath.ToSlash(credFile))
 	fmt.Fprintf(&b, "file_state = %s\n", filepath.ToSlash(stateFile))
