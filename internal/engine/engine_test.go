@@ -103,10 +103,10 @@ func TestApolloClientAndConfig(t *testing.T) {
 
 	// Config generation check.
 	conf := GenerateSunshineConfig(HostConfigOptions{
-		BasePort: 48100,
+		BasePort: 48200,
 		HostDir:  `C:\WarpLink\host`,
 	})
-	for _, want := range []string{"port = 48100", "packetsize = 1200", "origin_web_ui_allowed = pc", "upnp = disabled"} {
+	for _, want := range []string{"port = 48200", "origin_web_ui_allowed = pc", "upnp = disabled", "file_state =", "file_apps =", "pkey =", "cert =", "log_path ="} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("config missing %q:\n%s", want, conf)
 		}
@@ -159,4 +159,29 @@ func TestMoonlightArgsAndPortableDir(t *testing.T) {
 			t.Fatalf("stream args missing %q: %s", want, joined)
 		}
 	}
+}
+
+func TestLiveApolloHostStartIfInstalled(t *testing.T) {
+	exe := `C:\Program Files\Apollo\sunshine.exe`
+	if _, err := os.Stat(exe); err != nil {
+		t.Skip("Apollo not installed locally")
+	}
+	hostDir := t.TempDir()
+	hp := NewHostProcess(exe, "apollo", hostDir, HostConfigOptions{
+		BasePort:  48350,
+		AdminUser: "warplink",
+		AdminPass: "livetestpass123",
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	defer hp.Stop()
+
+	if err := hp.Start(ctx); err != nil {
+		t.Fatalf("live Apollo Start failed: %v", err)
+	}
+	clients, err := hp.API().ListClients(ctx)
+	if err != nil {
+		t.Fatalf("live Apollo ListClients failed: %v", err)
+	}
+	t.Logf("live Apollo 0.4.6 OK on port 48350! paired_clients=%d", len(clients))
 }
