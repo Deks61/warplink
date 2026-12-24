@@ -71,7 +71,7 @@ func BuildPairArgs(hostAddr string, basePort int, pin string) ([]string, error) 
 		}
 	}
 	target := formatTarget(hostAddr, basePort)
-	return []string{"pair", target, "--pin", pin}, nil
+	return []string{"pair", "--pin", pin, target}, nil
 }
 
 func BuildStreamArgs(opts StreamOptions) []string {
@@ -149,6 +149,7 @@ func (m *MoonlightRunner) NewPairCmd(ctx context.Context, hostAddr string, baseP
 	}
 	cmd := exec.CommandContext(ctx, m.exePath, args...)
 	cmd.Dir = m.runtimeDir
+	hideConsole(cmd)
 	return cmd, nil
 }
 

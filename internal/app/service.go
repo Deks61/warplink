@@ -138,6 +138,7 @@ type clientSession struct {
 	proxy      *tunnel.ClientProxy
 	peerReady  chan protocol.UpdateCandidates
 	pairDone   chan protocol.PairReady
+	ctx        context.Context
 	cancel     context.CancelFunc
 	lastTx     uint64
 	lastRx     uint64
@@ -164,6 +165,7 @@ type WarpLinkService struct {
 	ws           *websocket.Conn
 	wsWriteMu    sync.Mutex
 	serverOK     bool
+	connectedURL string
 	serverPingMs int64
 	serverErr    string
 	reconnectCh  chan struct{}
@@ -177,6 +179,7 @@ type WarpLinkService struct {
 
 	roomActive    bool
 	roomCode      string
+	roomGen       uint64
 	roomPreset    protocol.PermissionPreset
 	roomExpiresAt int64
 	hostSessions  map[uint32]*hostSession
@@ -330,7 +333,7 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 		shareURL = fmt.Sprintf("ws://%s:8080/ws", localIP)
 	}
 	inviteStr := s.roomCode
-	if s.roomActive && s.localSrvRunning && localIP != "" && localIP != "127.0.0.1" {
+	if s.roomActive && s.localSrvRunning && s.connectedURL == "ws://127.0.0.1:8080/ws" && localIP != "" && localIP != "127.0.0.1" {
 		inviteStr = fmt.Sprintf("%s#%s", localIP, s.roomCode)
 	}
 
@@ -452,7 +455,10 @@ func (s *WarpLinkService) RegenerateOwnerToken() (string, error) {
 
 func (s *WarpLinkService) ReconnectServer() {
 	s.mu.Lock()
+	s.serverOK = false
+	s.connectedURL = ""
 	ws := s.ws
+	s.ws = nil
 	s.mu.Unlock()
 	if ws != nil {
 		_ = ws.CloseNow()
@@ -460,6 +466,22 @@ func (s *WarpLinkService) ReconnectServer() {
 	select {
 	case s.reconnectCh <- struct{}{}:
 	default:
+	}
+}
+
+func (s *WarpLinkService) waitForServerURL(targetURL string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		s.mu.RLock()
+		ok := s.serverOK && s.connectedURL == targetURL
+		s.mu.RUnlock()
+		if ok {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
@@ -625,10 +647,20 @@ func (s *WarpLinkService) StopHosting() {
 }
 
 func (s *WarpLinkService) StartLocalServer() (string, error) {
+	const localURL = "ws://127.0.0.1:8080/ws"
 	s.mu.Lock()
 	if s.localSrvRunning {
 		ip := s.localSrvIP
+		needSwitch := s.cfg.ServerURL != localURL || s.connectedURL != localURL || !s.serverOK
+		if needSwitch {
+			s.cfg.ServerURL = localURL
+			_ = s.cfg.Save()
+		}
 		s.mu.Unlock()
+		if needSwitch {
+			s.ReconnectServer()
+			s.waitForServerURL(localURL, 5*time.Second)
+		}
 		return ip, nil
 	}
 	s.mu.Unlock()
@@ -683,16 +715,8 @@ func (s *WarpLinkService) StartLocalServer() (string, error) {
 	s.mu.Unlock()
 
 	s.ReconnectServer()
-	// Wait up to 3s for local client to authenticate against embedded server.
-	for i := 0; i < 30; i++ {
-		s.mu.RLock()
-		ok := s.serverOK
-		s.mu.RUnlock()
-		if ok {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	// Wait up to 5s for local client to authenticate against embedded server.
+	s.waitForServerURL(localURL, 5*time.Second)
 
 	kind := "LAN"
 	if isRadmin {
@@ -762,11 +786,23 @@ func detectRadminOrLANIP() (string, bool) {
 }
 
 func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName string) (string, error) {
-	// If no external VPS is connected, automatically spin up embedded Radmin/LAN server!
+	const localURL = "ws://127.0.0.1:8080/ws"
+	// If no external wss:// VPS is connected (or ServerURL still points to a friend's Radmin/LAN IP),
+	// automatically spin up or switch back to our own embedded Radmin/LAN server!
 	s.mu.RLock()
 	srvOK := s.serverOK
+	curURL := s.cfg.ServerURL
+	connURL := s.connectedURL
 	s.mu.RUnlock()
-	if !srvOK {
+	isExternalVPS := strings.HasPrefix(strings.ToLower(curURL), "wss://")
+	if !isExternalVPS && (!srvOK || connURL != localURL) {
+		if _, err := s.StartLocalServer(); err != nil {
+			return "", fmt.Errorf("нет связи с VPS и не удалось запустить локальный сервер: %w", err)
+		}
+		if !s.waitForServerURL(localURL, 5*time.Second) {
+			return "", fmt.Errorf("не удалось подключиться к встроенному серверу %s", localURL)
+		}
+	} else if !srvOK {
 		if _, err := s.StartLocalServer(); err != nil {
 			return "", fmt.Errorf("нет связи с VPS и не удалось запустить локальный сервер: %w", err)
 		}
@@ -783,12 +819,21 @@ func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName s
 	if appName == "" {
 		appName = s.cfg.HostAppName
 	}
-	s.mu.RLock()
+
+	s.mu.Lock()
+	oldCode := s.roomCode
+	s.roomActive = false
+	s.roomCode = ""
+	prevGen := s.roomGen
 	activePort := s.hostActivePort
 	if activePort < 1029 {
 		activePort = s.cfg.HostBasePort
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
+
+	if oldCode != "" {
+		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: oldCode})
+	}
 
 	err := s.sendWS(protocol.TypeCreateRoom, protocol.CreateRoom{
 		Preset:       preset,
@@ -798,12 +843,12 @@ func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName s
 	if err != nil {
 		return "", fmt.Errorf("нет связи с сервером сигналинга: %w", err)
 	}
-	// Wait briefly for room_created event to update state.
-	for i := 0; i < 30; i++ {
+	// Wait briefly for a fresh room_created event to update state.
+	for i := 0; i < 40; i++ {
 		s.mu.RLock()
-		active, code := s.roomActive, s.roomCode
+		active, code, gen := s.roomActive, s.roomCode, s.roomGen
 		s.mu.RUnlock()
-		if active && code != "" {
+		if gen > prevGen && active && code != "" {
 			return code, nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -866,11 +911,11 @@ func (s *WarpLinkService) ConnectPersonalHost(deviceID string) error {
 		keyPair:    kp,
 		peerReady:  make(chan protocol.UpdateCandidates, 4),
 		pairDone:   make(chan protocol.PairReady, 2),
+		ctx:        ctx,
 		cancel:     cancel,
 		lastSample: time.Now(),
 	}
 	s.mu.Unlock()
-	_ = ctx
 	s.emitSnapshot()
 
 	err = s.sendWS(protocol.TypeConnectPersonalHost, protocol.ConnectPersonalHost{
@@ -907,26 +952,14 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 				targetURL = "ws://" + targetURL + "/ws"
 			}
 			s.mu.Lock()
-			changed := s.cfg.ServerURL != targetURL
+			changed := s.cfg.ServerURL != targetURL || s.connectedURL != targetURL || !s.serverOK
 			s.cfg.ServerURL = targetURL
 			_ = s.cfg.Save()
-			srvOK := s.serverOK
 			s.mu.Unlock()
-			if changed || !srvOK {
+			if changed {
 				s.log("info", "Подключение к серверу друга: "+targetURL)
 				s.ReconnectServer()
-				connected := false
-				for i := 0; i < 50; i++ {
-					s.mu.RLock()
-					ok := s.serverOK
-					s.mu.RUnlock()
-					if ok {
-						connected = true
-						break
-					}
-					time.Sleep(100 * time.Millisecond)
-				}
-				if !connected {
+				if !s.waitForServerURL(targetURL, 6*time.Second) {
 					return fmt.Errorf("не удалось достучаться до %s — проверь Radmin VPN и брандмауэр у друга", targetURL)
 				}
 			}
@@ -944,7 +977,7 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 		return err
 	}
 	s.mu.Lock()
-	_, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(s.ctx)
 	s.cliSess = &clientSession{
 		roomCode:   protocol.FormatRoomCode(norm),
 		hostName:   "Комната " + protocol.FormatRoomCode(norm),
@@ -952,6 +985,7 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 		keyPair:    kp,
 		peerReady:  make(chan protocol.UpdateCandidates, 4),
 		pairDone:   make(chan protocol.PairReady, 2),
+		ctx:        ctx,
 		cancel:     cancel,
 		lastSample: time.Now(),
 	}
@@ -1034,7 +1068,10 @@ func (s *WarpLinkService) serverLoop() {
 		err := s.runServerSession()
 		s.mu.Lock()
 		s.serverOK = false
+		s.connectedURL = ""
 		s.ws = nil
+		s.roomActive = false
+		s.roomCode = ""
 		if err != nil && s.ctx.Err() == nil {
 			s.serverErr = err.Error()
 		}
@@ -1128,6 +1165,7 @@ func (s *WarpLinkService) runServerSession() error {
 	s.mu.Lock()
 	s.ws = ws
 	s.serverOK = true
+	s.connectedURL = url
 	s.serverErr = ""
 	s.lastPingAt = time.Now()
 	s.mu.Unlock()
@@ -1171,6 +1209,7 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 		s.mu.Lock()
 		s.roomActive = true
 		s.roomCode = rc.RoomCode
+		s.roomGen++
 		s.roomPreset = rc.Preset
 		s.roomExpiresAt = rc.ExpiresAt
 		s.mu.Unlock()
@@ -1352,7 +1391,8 @@ func (s *WarpLinkService) handleHostPairRequest(pr protocol.PairRequest) {
 		beforeSet[c.UUID] = true
 	}
 
-	if err := api.SubmitPIN(s.ctx, pr.PIN, pr.ClientName); err != nil {
+	if err := api.SubmitPINWithRetry(s.ctx, pr.PIN, pr.ClientName, 16*time.Second); err != nil {
+		s.log("error", "Ошибка авто-спаривания (PIN): "+err.Error())
 		_ = s.sendWS(protocol.TypePairReady, protocol.PairReady{
 			SessionID: pr.SessionID,
 			OK:        false,
@@ -1498,33 +1538,72 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 	cs.proxy = proxy
 	cs.localIP = proxy.LocalIP()
 	cs.stage = "pairing"
+	csCtx := cs.ctx
 	s.mu.Unlock()
+	if csCtx == nil {
+		csCtx = s.ctx
+	}
 	s.emitSnapshot()
 
-	// Wait for AmneziaWG tunnel readiness before pairing.
-	time.Sleep(600 * time.Millisecond)
+	// Wait for AmneziaWG tunnel HTTP /serverinfo before starting pairing.
+	if err := waitForTunnelHTTP(csCtx, proxy.LocalIP(), rm.HostBasePort, 12*time.Second); err != nil {
+		if csCtx.Err() != nil {
+			return
+		}
+		s.setClientError("Туннель не ответил (/serverinfo): " + err.Error())
+		return
+	}
 
 	// Zero-touch auto-pairing: run Moonlight pair --pin and send PIN via signaling in parallel.
+	// The host retries POST /api/pin until Moonlight opens its pairing handshake.
 	pin := random4DigitPIN()
+	pairCtx, pairCancel := context.WithTimeout(csCtx, 20*time.Second)
+	defer pairCancel()
+
 	pairErrCh := make(chan error, 1)
 	go func() {
-		pairErrCh <- s.moonlight.Pair(s.ctx, proxy.LocalIP(), rm.HostBasePort, pin)
+		pairErrCh <- s.moonlight.Pair(pairCtx, proxy.LocalIP(), rm.HostBasePort, pin)
 	}()
 
-	time.Sleep(250 * time.Millisecond)
+	select {
+	case <-csCtx.Done():
+		return
+	case <-time.After(350 * time.Millisecond):
+	}
 	_ = s.sendWS(protocol.TypePairRequest, protocol.PairRequest{
 		SessionID:  rm.SessionID,
 		PIN:        pin,
 		ClientName: s.cfg.DeviceName,
 	})
 
-	// Wait for either Moonlight pair completion or error (best-effort if already paired).
-	select {
-	case err := <-pairErrCh:
-		if err != nil {
-			s.log("warn", "Предупреждение pairing (возможно уже спарено): "+err.Error())
+	// Wait for Moonlight pair result (and surface host PairReady failures if any).
+	var pairErr error
+	var gotPairResult bool
+	for !gotPairResult {
+		select {
+		case <-csCtx.Done():
+			return
+		case pr := <-cs.pairDone:
+			if !pr.OK {
+				s.log("warn", "Хост не смог подтвердить PIN: "+pr.Error)
+			}
+		case err := <-pairErrCh:
+			pairErr = err
+			gotPairResult = true
+		case <-pairCtx.Done():
+			pairErr = fmt.Errorf("таймаут авто-спаривания (20с)")
+			gotPairResult = true
 		}
-	case <-time.After(15 * time.Second):
+	}
+
+	if pairErr != nil {
+		low := strings.ToLower(pairErr.Error())
+		alreadyPaired := strings.Contains(low, "already paired") || strings.Contains(low, "уже")
+		if !alreadyPaired {
+			s.setClientError("Авто-спаривание не удалось: " + pairErr.Error())
+			return
+		}
+		s.log("info", "Хост уже спарен, запускаю стрим...")
 	}
 
 	s.mu.Lock()
@@ -1537,7 +1616,7 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 	s.emitSnapshot()
 	s.log("info", fmt.Sprintf("Запуск Moonlight -> %s:%d (%s)", proxy.LocalIP(), rm.HostBasePort, cs.appName))
 
-	cmd, err := s.moonlight.StartStream(s.ctx, engine.StreamOptions{
+	cmd, err := s.moonlight.StartStream(csCtx, engine.StreamOptions{
 		HostAddr: proxy.LocalIP(),
 		BasePort: rm.HostBasePort,
 		AppName:  cs.appName,
@@ -1615,6 +1694,40 @@ func (s *WarpLinkService) statsLoop() {
 			if changed {
 				s.emitSnapshot()
 			}
+		}
+	}
+}
+
+func waitForTunnelHTTP(ctx context.Context, host string, port int, timeout time.Duration) error {
+	target := fmt.Sprintf("http://%s:%d/serverinfo", host, port)
+	cli := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := cli.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			return lastErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }

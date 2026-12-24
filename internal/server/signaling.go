@@ -111,7 +111,7 @@ func NewSignalingServer(cfg Config) (*SignalingServer, error) {
 		cfg.Logger = slog.Default()
 	}
 	if cfg.RoomTTL <= 0 {
-		cfg.RoomTTL = 15 * time.Minute
+		cfg.RoomTTL = 2 * time.Hour
 	}
 	if cfg.MaxBadJoins <= 0 {
 		cfg.MaxBadJoins = 8

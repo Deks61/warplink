@@ -39,15 +39,15 @@ const (
 func ApolloPermMaskForPreset(preset protocol.PermissionPreset) uint32 {
 	switch preset {
 	case protocol.PermViewOnly:
-		return ApolloPermList | ApolloPermView
+		return ApolloPermList | ApolloPermView | ApolloPermLaunch
 	case protocol.PermCoopGamepad:
-		return ApolloPermList | ApolloPermView | ApolloPermInputController
+		return ApolloPermList | ApolloPermView | ApolloPermLaunch | ApolloPermInputController
 	case protocol.PermFullControl:
 		return ApolloPermList | ApolloPermView | ApolloPermLaunch |
 			ApolloPermInputController | ApolloPermInputMouse | ApolloPermInputKbd |
 			ApolloPermClipboardSet | ApolloPermClipboardRead
 	default:
-		return ApolloPermList | ApolloPermView | ApolloPermInputController
+		return ApolloPermList | ApolloPermView | ApolloPermLaunch | ApolloPermInputController
 	}
 }
 
@@ -98,10 +98,45 @@ func GenerateSunshineConfig(opts HostConfigOptions) string {
 	return b.String()
 }
 
+// FlexUint32 unmarshals a uint32 encoded as either a JSON number (50331648),
+// a JSON string ("50331648" or ""), or null (as Apollo 0.4+ may emit strings).
+type FlexUint32 uint32
+
+func (f *FlexUint32) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if err := json.Unmarshal(data, &str); err != nil {
+			return err
+		}
+		str = strings.TrimSpace(str)
+		if str == "" {
+			*f = 0
+			return nil
+		}
+		var v uint64
+		if _, err := fmt.Sscanf(str, "%d", &v); err != nil {
+			return fmt.Errorf("invalid uint32 string %q: %w", str, err)
+		}
+		*f = FlexUint32(v)
+		return nil
+	}
+	var v uint32
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*f = FlexUint32(v)
+	return nil
+}
+
 type PairedClient struct {
-	UUID string `json:"uuid"`
-	Name string `json:"name"`
-	Perm uint32 `json:"perm,omitempty"`
+	UUID string     `json:"uuid"`
+	Name string     `json:"name"`
+	Perm FlexUint32 `json:"perm,omitempty"`
 }
 
 // ApolloClient talks to Apollo/Sunshine local HTTPS REST API on 127.0.0.1:<basePort+1>.
@@ -135,7 +170,7 @@ func (a *ApolloClient) Login(ctx context.Context) error {
 	if a.user == "" && a.pass == "" {
 		return nil
 	}
-	code, _, err := a.doJSONRaw(ctx, http.MethodPost, "/api/login", map[string]string{
+	code, respBody, err := a.doJSONRaw(ctx, http.MethodPost, "/api/login", map[string]string{
 		"username": a.user,
 		"password": a.pass,
 	}, nil)
@@ -144,6 +179,9 @@ func (a *ApolloClient) Login(ctx context.Context) error {
 	}
 	if code == http.StatusNotFound || code == http.StatusMethodNotAllowed {
 		return nil // vanilla Sunshine (Basic Auth only)
+	}
+	if code < 200 || code >= 300 {
+		return fmt.Errorf("apollo login HTTP %d: %s", code, strings.TrimSpace(string(respBody)))
 	}
 	return nil
 }
@@ -246,6 +284,38 @@ func (a *ApolloClient) SubmitPIN(ctx context.Context, pin, clientName string) er
 		return fmt.Errorf("submit pin rejected: %s", strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// SubmitPINWithRetry polls POST /api/pin until Apollo/Sunshine accepts the PIN
+// or timeout/ctx expires. Needed because Apollo 0.4+ rejects /api/pin with
+// {"status":false} if Moonlight hasn't opened its pairing request yet.
+func (a *ApolloClient) SubmitPINWithRetry(ctx context.Context, pin, clientName string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		if ctx.Err() != nil {
+			if lastErr != nil {
+				return fmt.Errorf("%w (last: %v)", ctx.Err(), lastErr)
+			}
+			return ctx.Err()
+		}
+		err := a.SubmitPIN(ctx, pin, clientName)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			return lastErr
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (last: %v)", ctx.Err(), lastErr)
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
 }
 
 func (a *ApolloClient) ListClients(ctx context.Context) ([]PairedClient, error) {

@@ -92,7 +92,7 @@ func TestApolloClientAndConfig(t *testing.T) {
 	if err != nil || !applied {
 		t.Fatalf("ApplyPermissions: applied=%v err=%v", applied, err)
 	}
-	wantMask := ApolloPermList | ApolloPermView | ApolloPermInputController
+	wantMask := ApolloPermList | ApolloPermView | ApolloPermLaunch | ApolloPermInputController
 	if appliedPerm != wantMask {
 		t.Fatalf("perm mismatch: got %#x want %#x", appliedPerm, wantMask)
 	}
@@ -131,7 +131,7 @@ func TestMoonlightArgsAndPortableDir(t *testing.T) {
 		t.Fatalf("cmd.Dir must equal runtimeDir %q, got %q", tmp, cmd.Dir)
 	}
 	gotPair := strings.Join(cmd.Args[1:], " ")
-	if gotPair != "pair 127.0.0.2:48100 --pin 4821" {
+	if gotPair != "pair --pin 4821 127.0.0.2:48100" {
 		t.Fatalf("unexpected pair args: %s", gotPair)
 	}
 
@@ -158,6 +158,86 @@ func TestMoonlightArgsAndPortableDir(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("stream args missing %q: %s", want, joined)
 		}
+	}
+}
+
+func TestApolloClientSubmitPINRetryAndFlexPerm(t *testing.T) {
+	var (
+		pinAttempts int
+		loggedIn    bool
+	)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/login":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["username"] == "warplink" && body["password"] == "secret123" {
+				http.SetCookie(w, &http.Cookie{Name: "auth", Value: "ok-token", Path: "/"})
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/api/pin":
+			c, err := r.Cookie("auth")
+			if err != nil || c.Value != "ok-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			loggedIn = true
+			pinAttempts++
+			if pinAttempts < 4 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": false})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/list":
+			c, err := r.Cookie("auth")
+			if err != nil || c.Value != "ok-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": true,
+				"named_certs": []map[string]any{
+					{"uuid": "u-str", "name": "FriendPC", "perm": "50331648"},
+					{"uuid": "u-num", "name": "NumPC", "perm": 16777216},
+					{"uuid": "u-empty", "name": "EmptyPC", "perm": ""},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	parsed, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+	cli := NewApolloClient(port-1, "warplink", "secret123")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Without prior Login(), /api/pin returns 401 -> auto-login -> retries 3x {"status":false} -> succeeds on 4th.
+	if err := cli.SubmitPINWithRetry(ctx, "1234", "FriendPC", 4*time.Second); err != nil {
+		t.Fatalf("SubmitPINWithRetry failed: %v", err)
+	}
+	if !loggedIn {
+		t.Fatal("expected auto-login via /api/login cookie")
+	}
+	if pinAttempts != 4 {
+		t.Fatalf("expected 4 pin attempts, got %d", pinAttempts)
+	}
+
+	clients, err := cli.ListClients(ctx)
+	if err != nil {
+		t.Fatalf("ListClients failed: %v", err)
+	}
+	if len(clients) != 3 {
+		t.Fatalf("expected 3 clients, got %d", len(clients))
+	}
+	if uint32(clients[0].Perm) != 50331648 || uint32(clients[1].Perm) != 16777216 || uint32(clients[2].Perm) != 0 {
+		t.Fatalf("unexpected parsed perms: %+v", clients)
 	}
 }
 
