@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.9.0".
-var AppVersion = "v0.9.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.10.0".
+var AppVersion = "v0.10.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,17 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.10.0",
+		Title:       "Виртуальный курсор гостя + Мультимониторная трансляция",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.10.0",
+		Notes: "- Виртуальный курсор гостя (призрачная указка с ником, волна при клике ЛКМ и лазерный след при зажатии) — видят и хост, и гость, реальная мышь хоста полностью свободна\n" +
+			"- Прямой P2P UDP-канал курсора (:8082) внутри AmneziaWG-туннеля (60Hz через GetCursorPos, без системного хука)\n" +
+			"- Взаимоисключение «Виртуальный курсор» ↔ «Реальная мышь» в Parsec-панели сайдбара\n" +
+			"- Одновременный стрим 2+ мониторов (изолированные инстансы Apollo + отдельные окна Moonlight с раскладкой и авто-мьютом звука на доп. окнах через WASAPI)\n" +
+			"- Быстрое переключение мониторов в одном окне (для хоста и гостя, включая клик-сквозной OverlayHUD)",
+	},
 	{
 		Version:     "v0.9.0",
 		Title:       "Взрослый продуктовый дизайн (Parsec + Discord + NVIDIA App)",

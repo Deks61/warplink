@@ -550,6 +550,12 @@ func (s *SignalingServer) dispatch(ctx context.Context, p *peerConn, env protoco
 		s.handleKickGuest(ctx, p, env)
 	case protocol.TypeChatMessage:
 		s.handleChatMessage(ctx, p, env)
+	case protocol.TypeDisplaysSync:
+		s.handleSessionRelay(ctx, p, env, protocol.TypeDisplaysSync, true)
+	case protocol.TypeSwitchDisplay:
+		s.handleSessionRelay(ctx, p, env, protocol.TypeSwitchDisplay, false)
+	case protocol.TypeCursorState:
+		s.handleSessionRelay(ctx, p, env, protocol.TypeCursorState, true)
 	default:
 		_ = p.send(ctx, protocol.TypeError, protocol.ErrorMsg{
 			Code:    "unknown_type",
@@ -1099,6 +1105,55 @@ func (s *SignalingServer) handleChatMessage(ctx context.Context, p *peerConn, en
 
 	for _, r := range recipients {
 		_ = r.send(ctx, protocol.TypeChatMessage, req)
+	}
+}
+
+func (s *SignalingServer) handleSessionRelay(ctx context.Context, p *peerConn, env protocol.Envelope, msgType string, hostOnly bool) {
+	var meta struct {
+		SessionID uint32 `json:"session_id"`
+	}
+	if len(env.Payload) > 0 {
+		_ = json.Unmarshal(env.Payload, &meta)
+	}
+	var recipients []*peerConn
+	seen := make(map[string]bool)
+
+	s.mu.RLock()
+	appendTarget := func(sess *activeSession) {
+		if sess == nil {
+			return
+		}
+		if hostOnly && sess.hostID != p.id {
+			return
+		}
+		var otherID string
+		if p.id == sess.hostID {
+			otherID = sess.clientID
+		} else if p.id == sess.clientID {
+			otherID = sess.hostID
+		}
+		if otherID != "" && !seen[otherID] {
+			if other := s.peers[otherID]; other != nil {
+				recipients = append(recipients, other)
+				seen[otherID] = true
+			}
+		}
+	}
+
+	if meta.SessionID != 0 {
+		appendTarget(s.sessions[meta.SessionID])
+	}
+	if len(recipients) == 0 {
+		if sids := s.peerSess[p.id]; sids != nil {
+			for sid := range sids {
+				appendTarget(s.sessions[sid])
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	for _, r := range recipients {
+		_ = r.send(ctx, msgType, env.Payload)
 	}
 }
 

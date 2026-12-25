@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Gamepad2, Keyboard, MousePointer2, Send, X } from 'lucide-react';
+import { Gamepad2, Keyboard, Monitor, Mouse, MousePointer2, Send, X } from 'lucide-react';
 import { AppAPI, onEvent } from '../api';
 import type { AppSnapshot, ChatMessage, GuestPermissions } from '../types';
 
@@ -52,11 +52,16 @@ export default function OverlayHUD() {
   };
 
   const togglePerm = (sid: number, perms: GuestPermissions, key: keyof GuestPermissions) => {
-    void AppAPI.updateGuestPermissions(sid, { ...perms, [key]: !perms[key] });
+    const next: GuestPermissions = { ...perms, [key]: !perms[key] };
+    if (key === 'mouse' && next.mouse) next.virtual_cursor = false;
+    if (key === 'virtual_cursor' && next.virtual_cursor) next.mouse = false;
+    void AppAPI.updateGuestPermissions(sid, next);
   };
 
   const ping = snap?.client.active ? Math.round(snap.client.rtt_ms) : snap?.server.ping_ms || 0;
   const guests = snap?.room.guests || [];
+  const remoteDisplays = snap?.remote_displays || [];
+  const remoteActiveIds = snap?.remote_active_display_ids || [];
 
   return (
     <div className="p-2 text-ink select-none font-sans">
@@ -103,15 +108,36 @@ export default function OverlayHUD() {
                 <div key={g.session_id} className="flex items-center justify-between gap-2 bg-[#0E1014] rounded-lg px-2.5 py-1.5 border border-white/[0.08]">
                   <span className="text-[12.5px] font-medium text-white truncate">{g.client_name}</span>
                   <div className="flex items-center gap-1">
-                    {(['gamepad', 'keyboard', 'mouse'] as const).map((k) => {
-                      const Icon = k === 'gamepad' ? Gamepad2 : k === 'keyboard' ? Keyboard : MousePointer2;
-                      const on = g.perms[k];
+                    {(['virtual_cursor', 'gamepad', 'keyboard', 'mouse'] as const).map((k) => {
+                      const Icon =
+                        k === 'virtual_cursor'
+                          ? MousePointer2
+                          : k === 'gamepad'
+                          ? Gamepad2
+                          : k === 'keyboard'
+                          ? Keyboard
+                          : Mouse;
+                      const on = Boolean(g.perms[k]);
                       return (
                         <button
                           key={k}
                           type="button"
                           onClick={() => togglePerm(g.session_id, g.perms, k)}
-                          className={`perm-icon-btn !w-7 !h-7 ${on ? 'on' : 'off'}`}
+                          title={
+                            k === 'virtual_cursor'
+                              ? 'Виртуальный курсор'
+                              : k === 'gamepad'
+                              ? 'Геймпад'
+                              : k === 'keyboard'
+                              ? 'Клавиатура'
+                              : 'Реальная мышь'
+                          }
+                          style={
+                            k === 'virtual_cursor' && on
+                              ? { borderColor: g.cursor_color || '#4C82FB', color: g.cursor_color || '#4C82FB', backgroundColor: `${g.cursor_color || '#4C82FB'}22` }
+                              : undefined
+                          }
+                          className={`perm-icon-btn !w-7 !h-7 ${on && k !== 'virtual_cursor' ? 'on' : on ? '' : 'off'}`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                         </button>
@@ -127,6 +153,41 @@ export default function OverlayHUD() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {snap?.client.active && remoteDisplays.length > 1 && snap.remote_guest_can_switch && (
+            <div className="pt-2 border-t border-white/[0.08] space-y-1.5">
+              <div className="text-[11.5px] text-mute flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5" />
+                Мониторы хоста
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {remoteDisplays.map((d, idx) => {
+                  const active = remoteActiveIds.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => void AppAPI.requestHostDisplaySwitch(d.id)}
+                      className={`h-6 px-2 rounded-md text-[11px] font-medium border ${
+                        active
+                          ? 'bg-[#4C82FB]/25 border-[#4C82FB]/60 text-white'
+                          : 'bg-[#0E1014] border-white/10 text-mute hover:text-white'
+                      }`}
+                    >
+                      Монитор {idx + 1}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => void AppAPI.requestHostMultiDisplay(remoteDisplays.map((d) => d.id))}
+                  className="h-6 px-2 rounded-md text-[11px] font-medium border bg-[#0E1014] border-white/10 text-mute hover:text-white"
+                >
+                  Все окна
+                </button>
+              </div>
             </div>
           )}
 

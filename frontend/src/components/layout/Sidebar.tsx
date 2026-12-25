@@ -1,4 +1,4 @@
-import { Gamepad2, Keyboard, Monitor, MousePointer2, Settings, ShieldCheck, Users, X } from 'lucide-react';
+import { Gamepad2, Keyboard, Monitor, Mouse, MousePointer2, Settings, ShieldCheck, Users, X } from 'lucide-react';
 import type { AppSnapshot, FriendLiveStatus, GuestPermissions } from '../../types';
 import { Avatar } from '../ui/Avatar';
 
@@ -143,10 +143,16 @@ export function Sidebar({
               gamepad: g.preset !== 'view_only',
               keyboard: g.preset === 'full_control',
               mouse: g.preset === 'full_control',
+              virtual_cursor: g.preset !== 'full_control',
             };
             const toggle = (k: keyof GuestPermissions) => {
-              onUpdateGuestPerms(g.session_id, { ...perms, [k]: !perms[k] });
+              const next: GuestPermissions = { ...perms, [k]: !perms[k] };
+              // Mutual exclusion: enabling real mouse turns off virtual cursor and vice versa.
+              if (k === 'mouse' && next.mouse) next.virtual_cursor = false;
+              if (k === 'virtual_cursor' && next.virtual_cursor) next.mouse = false;
+              onUpdateGuestPerms(g.session_id, next);
             };
+            const cursorHex = g.cursor_color || '#4C82FB';
             return (
               <div
                 key={g.session_id}
@@ -181,9 +187,22 @@ export function Sidebar({
                   </div>
                 </div>
 
-                <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between">
+                <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
                   <span className="text-[12px] text-mute">Доступ</span>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggle('virtual_cursor')}
+                      title={`Виртуальный курсор (указка + рисование, вашу мышь не трогает): ${perms.virtual_cursor ? 'вкл' : 'выкл'}`}
+                      style={
+                        perms.virtual_cursor
+                          ? { borderColor: cursorHex, color: cursorHex, backgroundColor: `${cursorHex}22` }
+                          : undefined
+                      }
+                      className={`perm-icon-btn ${perms.virtual_cursor ? '' : 'off'}`}
+                    >
+                      <MousePointer2 className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       disabled={!g.can_edit_perms}
@@ -206,10 +225,10 @@ export function Sidebar({
                       type="button"
                       disabled={!g.can_edit_perms}
                       onClick={() => toggle('mouse')}
-                      title={`Мышь: ${perms.mouse ? 'разрешена' : 'выключена'}`}
+                      title={`Реальная мышь (управляет вашим курсором): ${perms.mouse ? 'разрешена' : 'выключена'}`}
                       className={`perm-icon-btn ${perms.mouse ? 'on' : 'off'}`}
                     >
-                      <MousePointer2 className="w-4 h-4" />
+                      <Mouse className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

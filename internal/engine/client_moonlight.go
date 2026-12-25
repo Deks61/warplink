@@ -16,10 +16,24 @@ import (
 )
 
 type StreamOptions struct {
-	HostAddr string
-	BasePort int
-	AppName  string
-	Preset   auth.StreamPreset
+	HostAddr            string
+	BasePort            int
+	AppName             string
+	Preset              auth.StreamPreset
+	ForceAbsoluteMouse  bool
+	DisplayModeOverride string
+}
+
+// ActiveMoonlightStream tracks one running Moonlight.exe window (supports multi-monitor).
+type ActiveMoonlightStream struct {
+	DisplayID  string
+	DisplayIdx uint8
+	Cmd        *exec.Cmd
+	PID        int
+	BasePort   int
+	LocalIP    string
+	StreamW    int
+	StreamH    int
 }
 
 // MoonlightRunner launches portable moonlight-qt with cmd.Dir set to the runtime
@@ -28,14 +42,16 @@ type MoonlightRunner struct {
 	runtimeDir string
 	exePath    string
 
-	mu        sync.Mutex
-	activeCmd *exec.Cmd
+	pairMu  sync.Mutex
+	mu      sync.Mutex
+	streams map[string]*ActiveMoonlightStream
 }
 
 func NewMoonlightRunner(runtimeDir string) *MoonlightRunner {
 	return &MoonlightRunner{
 		runtimeDir: runtimeDir,
 		exePath:    filepath.Join(runtimeDir, "Moonlight.exe"),
+		streams:    make(map[string]*ActiveMoonlightStream),
 	}
 }
 
@@ -105,7 +121,9 @@ func BuildStreamArgs(opts StreamOptions) []string {
 	} else {
 		args = append(args, "--video-codec", "auto")
 	}
-	if p.DisplayMode != "" {
+	if dm := strings.TrimSpace(opts.DisplayModeOverride); dm != "" {
+		args = append(args, "--display-mode", dm)
+	} else if p.DisplayMode != "" {
 		args = append(args, "--display-mode", p.DisplayMode)
 	}
 	if p.AudioConfig != "" {
@@ -128,7 +146,7 @@ func BuildStreamArgs(opts StreamOptions) []string {
 	} else {
 		args = append(args, "--no-performance-overlay")
 	}
-	if p.AbsoluteMouse {
+	if opts.ForceAbsoluteMouse || p.AbsoluteMouse {
 		args = append(args, "--absolute-mouse")
 	} else {
 		args = append(args, "--no-absolute-mouse")
@@ -157,6 +175,8 @@ func (m *MoonlightRunner) PortableINIPath() string {
 // empty-cert entries) while keeping [General] (client cert/key) and any valid paired
 // entry matching activeUUID intact.
 func (m *MoonlightRunner) PruneStaleHosts(localIP, activeUUID string) error {
+	m.pairMu.Lock()
+	defer m.pairMu.Unlock()
 	iniPath := m.PortableINIPath()
 	raw, err := os.ReadFile(iniPath)
 	if err != nil {
@@ -309,6 +329,8 @@ func (m *MoonlightRunner) IsPaired(ctx context.Context, hostAddr string, basePor
 }
 
 func (m *MoonlightRunner) Pair(ctx context.Context, hostAddr string, basePort int, pin string) error {
+	m.pairMu.Lock()
+	defer m.pairMu.Unlock()
 	if !m.IsInstalled() {
 		return fmt.Errorf("Moonlight.exe not found at %s", m.exePath)
 	}
@@ -326,34 +348,120 @@ func (m *MoonlightRunner) Pair(ctx context.Context, hostAddr string, basePort in
 	return nil
 }
 
+func parseResolutionWH(res string) (int, int) {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(res)), "x")
+	if len(parts) != 2 {
+		return 1920, 1080
+	}
+	w, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return 1920, 1080
+	}
+	return w, h
+}
+
+// StartStream starts the primary Moonlight window (kept for single-monitor callers).
 func (m *MoonlightRunner) StartStream(ctx context.Context, opts StreamOptions) (*exec.Cmd, error) {
+	_, cmd, err := m.startStreamInternal(ctx, "primary", 0, opts)
+	return cmd, err
+}
+
+// StartStreamForDisplay starts a Moonlight window tracked under displayID and returns its PID.
+func (m *MoonlightRunner) StartStreamForDisplay(ctx context.Context, displayID string, displayIdx uint8, opts StreamOptions) (int, error) {
+	pid, _, err := m.startStreamInternal(ctx, displayID, displayIdx, opts)
+	return pid, err
+}
+
+func (m *MoonlightRunner) startStreamInternal(ctx context.Context, displayID string, displayIdx uint8, opts StreamOptions) (int, *exec.Cmd, error) {
 	if !m.IsInstalled() {
-		return nil, fmt.Errorf("Moonlight.exe not found at %s", m.exePath)
+		return 0, nil, fmt.Errorf("Moonlight.exe not found at %s", m.exePath)
 	}
 	if err := m.EnsurePortableMarker(); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
+	if displayID == "" {
+		displayID = "primary"
+	}
+	// Replace any existing process for the same displayID.
+	m.StopStreamForDisplay(displayID)
+
 	args := BuildStreamArgs(opts)
 	cmd := exec.CommandContext(ctx, m.exePath, args...)
 	cmd.Dir = m.runtimeDir
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start Moonlight: %w", err)
+		return 0, nil, fmt.Errorf("failed to start Moonlight: %w", err)
+	}
+	sw, sh := parseResolutionWH(opts.Preset.Resolution)
+	st := &ActiveMoonlightStream{
+		DisplayID:  displayID,
+		DisplayIdx: displayIdx,
+		Cmd:        cmd,
+		PID:        cmd.Process.Pid,
+		BasePort:   opts.BasePort,
+		LocalIP:    opts.HostAddr,
+		StreamW:    sw,
+		StreamH:    sh,
 	}
 
 	m.mu.Lock()
-	m.activeCmd = cmd
+	if m.streams == nil {
+		m.streams = make(map[string]*ActiveMoonlightStream)
+	}
+	m.streams[displayID] = st
 	m.mu.Unlock()
-	return cmd, nil
+
+	go func() {
+		_ = cmd.Wait()
+		m.mu.Lock()
+		if cur := m.streams[displayID]; cur == st {
+			delete(m.streams, displayID)
+		}
+		m.mu.Unlock()
+	}()
+	return st.PID, cmd, nil
+}
+
+func (m *MoonlightRunner) StopStreamForDisplay(displayID string) {
+	m.mu.Lock()
+	st := m.streams[displayID]
+	delete(m.streams, displayID)
+	m.mu.Unlock()
+	if st != nil && st.Cmd != nil && st.Cmd.Process != nil {
+		_ = st.Cmd.Process.Kill()
+	}
+}
+
+func (m *MoonlightRunner) StopAllStreams() {
+	m.mu.Lock()
+	var procs []*exec.Cmd
+	for id, st := range m.streams {
+		if st != nil && st.Cmd != nil {
+			procs = append(procs, st.Cmd)
+		}
+		delete(m.streams, id)
+	}
+	m.mu.Unlock()
+	for _, cmd := range procs {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}
+}
+
+func (m *MoonlightRunner) ActiveStreams() []*ActiveMoonlightStream {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*ActiveMoonlightStream, 0, len(m.streams))
+	for _, st := range m.streams {
+		cp := *st
+		out = append(out, &cp)
+	}
+	return out
 }
 
 func (m *MoonlightRunner) StopStream() {
-	m.mu.Lock()
-	cmd := m.activeCmd
-	m.activeCmd = nil
-	m.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
+	m.StopAllStreams()
 }
 
 func formatTarget(hostAddr string, basePort int) string {

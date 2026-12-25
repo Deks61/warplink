@@ -88,6 +88,8 @@ const PREVIEW_SNAPSHOT: AppSnapshot = {
   },
   self_gpu: 'RTX 4070',
   self_resolution: '2560x1440 120Hz',
+  guest_can_switch_display: true,
+  remote_guest_can_switch: false,
 };
 
 export default function App() {
@@ -274,7 +276,7 @@ export default function App() {
     }
   };
 
-  const currentVersion = updateInfo?.current_version || 'v0.9.0';
+  const currentVersion = updateInfo?.current_version || 'v0.10.0';
 
   return (
     <MotionConfig reducedMotion="user">

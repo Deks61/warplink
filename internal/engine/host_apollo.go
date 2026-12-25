@@ -62,6 +62,8 @@ type HostConfigOptions struct {
 	AdminPass       string
 	AppName         string
 	PacketSize      int
+	OutputName      string
+	InstanceName    string
 }
 
 // GenerateSunshineConfig renders an isolated Apollo/Sunshine configuration
@@ -105,6 +107,12 @@ func GenerateSunshineConfig(opts HostConfigOptions) string {
 	fmt.Fprintf(&b, "pkey = %s\n", filepath.ToSlash(pkeyFile))
 	fmt.Fprintf(&b, "cert = %s\n", filepath.ToSlash(certFile))
 	fmt.Fprintf(&b, "log_path = %s\n", filepath.ToSlash(logFile))
+	if out := strings.TrimSpace(opts.OutputName); out != "" {
+		fmt.Fprintf(&b, "output_name = %s\n", out)
+	}
+	if inst := strings.TrimSpace(opts.InstanceName); inst != "" {
+		fmt.Fprintf(&b, "sunshine_name = %s\n", inst)
+	}
 	return b.String()
 }
 
@@ -558,6 +566,28 @@ func (h *HostProcess) Start(ctx context.Context) error {
 	}()
 
 	return h.api.WaitReady(ctx, 12*time.Second)
+}
+
+func (h *HostProcess) BasePort() int {
+	return h.opts.BasePort
+}
+
+func (h *HostProcess) OutputName() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.opts.OutputName
+}
+
+// RestartWithOutput updates output_name in sunshine.conf and cleanly restarts the Apollo/Sunshine
+// child process on the same hostDir and ports (preserving paired clients & certs).
+func (h *HostProcess) RestartWithOutput(ctx context.Context, outputName string) error {
+	h.Stop()
+	// Give OS a brief moment to release TCP/UDP ports.
+	time.Sleep(350 * time.Millisecond)
+	h.mu.Lock()
+	h.opts.OutputName = strings.TrimSpace(outputName)
+	h.mu.Unlock()
+	return h.Start(ctx)
 }
 
 func (h *HostProcess) Stop() {

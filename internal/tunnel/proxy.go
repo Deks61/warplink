@@ -84,10 +84,31 @@ func PickFreeLoopback(basePort int) (string, error) {
 // PickFreeHostBasePort finds a free basePort (starting from preferred, stepping +50)
 // whose TCP (0, -5, +1, +21) and UDP (+9..+11) ports are all available on 0.0.0.0.
 func PickFreeHostBasePort(preferred int) int {
+	return PickFreeHostBasePortExcluding(preferred, nil)
+}
+
+// PickFreeHostBasePortExcluding finds a free basePort whose entire family [port-5..port+21]
+// does not overlap with any port in used and can bind cleanly on 0.0.0.0.
+func PickFreeHostBasePortExcluding(preferred int, used []int) int {
 	if preferred < 1029 || preferred > 65000 {
 		preferred = 48200
 	}
+	overlaps := func(p int) bool {
+		for _, u := range used {
+			d := p - u
+			if d < 0 {
+				d = -d
+			}
+			if d < 40 {
+				return true
+			}
+		}
+		return false
+	}
 	for port := preferred; port <= 65000; port += 50 {
+		if overlaps(port) {
+			continue
+		}
 		tcpPorts, udpPorts := GameStreamPorts(port)
 		tcpPorts = append(tcpPorts, port+1) // Web UI / REST API port
 		if canBindAll("0.0.0.0", tcpPorts, udpPorts) {

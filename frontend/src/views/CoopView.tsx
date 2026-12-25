@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BellRing, Copy, Eye, Gamepad2, Link2, Share2, Shield, Square } from 'lucide-react';
+import { BellRing, Copy, Eye, Gamepad2, Link2, Monitor, Mouse, MousePointer2, Share2, Shield, Square } from 'lucide-react';
 import { AppAPI, hasWailsRuntime } from '../api';
 import type {
   AppSnapshot,
@@ -51,6 +51,30 @@ export function CoopView({
 }: CoopViewProps) {
   const [selfPreview, setSelfPreview] = useState('');
   const [friendPreviews, setFriendPreviews] = useState<Record<string, string>>({});
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+
+  const allDisplays = snap.all_displays || [];
+  const selectedIds = snap.selected_display_ids || (allDisplays[0] ? [allDisplays[0].id] : []);
+  const remoteDisplays = snap.remote_displays || [];
+  const remoteActiveIds = snap.remote_active_display_ids || [];
+
+  const handleHostDisplayClick = async (id: string) => {
+    try {
+      if (multiSelectMode) {
+        const exists = selectedIds.includes(id);
+        const next = exists
+          ? selectedIds.length > 1
+            ? selectedIds.filter((x) => x !== id)
+            : selectedIds
+          : [...selectedIds, id];
+        await AppAPI.setSelectedHostDisplays(next);
+      } else {
+        await AppAPI.switchActiveDisplay(id);
+      }
+    } catch {
+      /* errors surface via app:log toast */
+    }
+  };
 
   // Periodically refresh local 16:9 thumbnail and online friend thumbnails while on Computers tab
   useEffect(() => {
@@ -134,6 +158,53 @@ export function CoopView({
                   ? snap.client.error
                   : `${snap.settings.stream.resolution} · ${snap.settings.stream.fps} FPS · Общий буфер и файлы доступны`}
               </div>
+              {snap.client.stage === 'streaming' && (
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {snap.client_cursor_mode === 'virtual' && (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-[12px] px-2.5 py-0.5 rounded-full border border-white/[0.08] bg-white/[0.04]"
+                      style={{ color: snap.client_cursor_color || '#8AB4FF' }}
+                    >
+                      <MousePointer2 className="w-3.5 h-3.5" />
+                      Виртуальный курсор · ЛКМ: клик, зажать: рисовать
+                    </span>
+                  )}
+                  {snap.client_cursor_mode === 'real' && (
+                    <span className="inline-flex items-center gap-1.5 text-[12px] px-2.5 py-0.5 rounded-full bg-[#3BA55D]/15 text-[#46C46E]">
+                      <Mouse className="w-3.5 h-3.5" />
+                      Реальная мышь активна
+                    </span>
+                  )}
+                  {remoteDisplays.length > 1 && snap.remote_guest_can_switch && (
+                    <div className="inline-flex items-center gap-1">
+                      {remoteDisplays.map((d, idx) => {
+                        const active = remoteActiveIds.includes(d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => void AppAPI.requestHostDisplaySwitch(d.id)}
+                            className={`h-6 px-2 rounded-md text-[11.5px] font-medium border transition-colors ${
+                              active
+                                ? 'bg-[#4C82FB]/25 border-[#4C82FB]/60 text-white'
+                                : 'bg-white/[0.03] border-white/[0.08] text-mute hover:text-white'
+                            }`}
+                          >
+                            Монитор {idx + 1}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => void AppAPI.requestHostMultiDisplay(remoteDisplays.map((d) => d.id))}
+                        className="h-6 px-2 rounded-md text-[11.5px] font-medium border bg-white/[0.03] border-white/[0.08] text-mute hover:text-white transition-colors"
+                      >
+                        Все окна
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -213,32 +284,100 @@ export function CoopView({
             )
           }
           footerExtra={
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[12.5px] text-mute">Права по умолчанию</span>
-              <div className="flex items-center gap-1.5">
-                {PRESETS.map((p) => {
-                  const Icon = p.icon;
-                  const active = currentPreset === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedPreset(p.id);
-                        if (snap.room.active) onSetRoomPreset(p.id);
-                      }}
-                      className={`h-8 px-2.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 border transition-colors ${
-                        active
-                          ? 'bg-[#4C82FB]/18 border-[#4C82FB]/45 text-white'
-                          : 'bg-white/[0.03] border-white/[0.07] text-mute hover:text-ink hover:bg-white/[0.07]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      {p.label}
-                    </button>
-                  );
-                })}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[12.5px] text-mute">Права по умолчанию</span>
+                <div className="flex items-center gap-1.5">
+                  {PRESETS.map((p) => {
+                    const Icon = p.icon;
+                    const active = currentPreset === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPreset(p.id);
+                          if (snap.room.active) onSetRoomPreset(p.id);
+                        }}
+                        className={`h-8 px-2.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 border transition-colors ${
+                          active
+                            ? 'bg-[#4C82FB]/18 border-[#4C82FB]/45 text-white'
+                            : 'bg-white/[0.03] border-white/[0.07] text-mute hover:text-ink hover:bg-white/[0.07]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {allDisplays.length > 0 && (
+                <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] text-mute flex items-center gap-1.5">
+                      <Monitor className="w-3.5 h-3.5" />
+                      Мониторы ({selectedIds.length}/{allDisplays.length})
+                    </span>
+                    {allDisplays.length > 1 ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setMultiSelectMode((v) => !v)}
+                          className={`text-[11.5px] px-2 py-0.5 rounded-md border transition-colors ${
+                            multiSelectMode
+                              ? 'bg-[#4C82FB]/20 border-[#4C82FB]/45 text-white'
+                              : 'bg-white/[0.03] border-white/[0.08] text-mute hover:text-white'
+                          }`}
+                        >
+                          {multiSelectMode ? 'Несколько окон' : '1 окно'}
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 text-[11.5px] text-mute cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={snap.guest_can_switch_display}
+                            onChange={(e) => void AppAPI.setGuestCanSwitchDisplay(e.target.checked)}
+                            className="accent-[#4C82FB] rounded"
+                          />
+                          Гость переключает
+                        </label>
+                      </div>
+                    ) : snap.runtime.sudovda_installed ? (
+                      <button
+                        type="button"
+                        onClick={() => void AppAPI.setVirtualDisplayMode(true, false)}
+                        className="text-[11.5px] text-[#8AB4FF] hover:text-white transition-colors"
+                      >
+                        + Виртуальный экран (SudoVDA)
+                      </button>
+                    ) : (
+                      <span className="text-[11.5px] text-ash">1 экран</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {allDisplays.map((d, idx) => {
+                      const active = selectedIds.includes(d.id);
+                      const resText = d.width && d.height ? `${d.width}×${d.height}` : d.resolution;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => void handleHostDisplayClick(d.id)}
+                          className={`h-7 px-2.5 rounded-lg text-[12px] font-medium border flex items-center gap-1.5 transition-colors ${
+                            active
+                              ? 'bg-[#4C82FB]/20 border-[#4C82FB]/50 text-white'
+                              : 'bg-white/[0.03] border-white/[0.07] text-mute hover:text-ink hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          <span>{d.name || `Монитор ${idx + 1}`}</span>
+                          <span className="text-[11px] opacity-70">{resText}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           }
         />

@@ -130,6 +130,11 @@ export const AppAPI = {
   // Display / SudoVDA & Overlay HUD
   listDisplays: () => call<DisplayInfo[]>('ListDisplays'),
   setHostDisplay: (outputName: string) => call<void>('SetHostDisplay', outputName),
+  setSelectedHostDisplays: (displayIds: string[]) => call<void>('SetSelectedHostDisplays', displayIds),
+  setGuestCanSwitchDisplay: (allow: boolean) => call<void>('SetGuestCanSwitchDisplay', allow),
+  switchActiveDisplay: (displayId: string) => call<void>('SwitchActiveDisplay', displayId),
+  requestHostDisplaySwitch: (displayId: string) => call<void>('RequestHostDisplaySwitch', displayId),
+  requestHostMultiDisplay: (displayIds: string[]) => call<void>('RequestHostMultiDisplay', displayIds),
   setVirtualDisplayMode: (enabled: boolean, resetPersistence: boolean) =>
     call<void>('SetVirtualDisplayMode', enabled, resetPersistence),
   setOverlayVisible: (visible: boolean) => call<void>('SetOverlayVisible', visible),

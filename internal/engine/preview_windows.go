@@ -52,7 +52,10 @@ func PrimaryGPUAndMode() (string, string) {
 			break
 		}
 	}
-	gpu := shortenGPUName(chosen.Name)
+	gpu := chosen.GPU
+	if gpu == "" {
+		gpu = shortenGPUName(chosen.Name)
+	}
 	res := strings.ReplaceAll(chosen.Resolution, " @ ", " ")
 	return gpu, res
 }
@@ -76,15 +79,32 @@ func shortenGPUName(raw string) string {
 // CaptureScreenPreviewJPEG captures the primary monitor via Win32 GDI StretchBlt
 // downsampled to maxW x maxH (typically 480x270) and encodes it as a compact JPEG.
 func CaptureScreenPreviewJPEG(maxW, maxH int) ([]byte, error) {
-	if maxW <= 0 {
-		maxW = 480
-	}
-	if maxH <= 0 {
-		maxH = 270
-	}
 	sw, _, _ := procGetSystemMetrics.Call(smCXScreen)
 	sh, _, _ := procGetSystemMetrics.Call(smCYScreen)
-	srcW, srcH := int(sw), int(sh)
+	return CaptureDisplayPreviewJPEG(DisplayInfo{
+		PosX:   0,
+		PosY:   0,
+		Width:  int(sw),
+		Height: int(sh),
+	}, maxW, maxH)
+}
+
+// CaptureDisplayPreviewJPEG captures a specific monitor rectangle via Win32 GDI StretchBlt
+// downsampled to targetW x targetH and encodes it as a compact JPEG.
+func CaptureDisplayPreviewJPEG(d DisplayInfo, targetW, targetH int) ([]byte, error) {
+	if targetW <= 0 {
+		targetW = 480
+	}
+	if targetH <= 0 {
+		targetH = 270
+	}
+	srcW, srcH := d.Width, d.Height
+	srcX, srcY := d.PosX, d.PosY
+	if srcW <= 0 || srcH <= 0 {
+		sw, _, _ := procGetSystemMetrics.Call(smCXScreen)
+		sh, _, _ := procGetSystemMetrics.Call(smCYScreen)
+		srcX, srcY, srcW, srcH = 0, 0, int(sw), int(sh)
+	}
 	if srcW <= 0 || srcH <= 0 {
 		return nil, fmt.Errorf("screen metrics unavailable")
 	}
@@ -101,7 +121,7 @@ func CaptureScreenPreviewJPEG(maxW, maxH int) ([]byte, error) {
 	}
 	defer procDeleteDC.Call(hdcMem)
 
-	hBmp, _, _ := procCreateCompatBmp.Call(hdcScreen, uintptr(maxW), uintptr(maxH))
+	hBmp, _, _ := procCreateCompatBmp.Call(hdcScreen, uintptr(targetW), uintptr(targetH))
 	if hBmp == 0 {
 		return nil, fmt.Errorf("CreateCompatibleBitmap failed")
 	}
@@ -112,8 +132,8 @@ func CaptureScreenPreviewJPEG(maxW, maxH int) ([]byte, error) {
 
 	procSetStretchBltMode.Call(hdcMem, halftone)
 	ok, _, _ := procStretchBlt.Call(
-		hdcMem, 0, 0, uintptr(maxW), uintptr(maxH),
-		hdcScreen, 0, 0, uintptr(srcW), uintptr(srcH),
+		hdcMem, 0, 0, uintptr(targetW), uintptr(targetH),
+		hdcScreen, uintptr(int32(srcX)), uintptr(int32(srcY)), uintptr(srcW), uintptr(srcH),
 		srcCopy,
 	)
 	if ok == 0 {
@@ -123,17 +143,17 @@ func CaptureScreenPreviewJPEG(maxW, maxH int) ([]byte, error) {
 	// BITMAPINFOHEADER (40 bytes) — negative height for top-down 32bpp BGRA.
 	var bih [40]byte
 	binary.LittleEndian.PutUint32(bih[0:4], 40)
-	binary.LittleEndian.PutUint32(bih[4:8], uint32(maxW))
-	binary.LittleEndian.PutUint32(bih[8:12], uint32(-maxH))
+	binary.LittleEndian.PutUint32(bih[4:8], uint32(targetW))
+	binary.LittleEndian.PutUint32(bih[8:12], uint32(-targetH))
 	binary.LittleEndian.PutUint16(bih[12:14], 1)
 	binary.LittleEndian.PutUint16(bih[14:16], 32)
 
-	bgra := make([]byte, maxW*maxH*4)
+	bgra := make([]byte, targetW*targetH*4)
 	lines, _, _ := procGetDIBits.Call(
 		hdcMem,
 		hBmp,
 		0,
-		uintptr(maxH),
+		uintptr(targetH),
 		uintptr(unsafe.Pointer(&bgra[0])),
 		uintptr(unsafe.Pointer(&bih[0])),
 		dibRGBCols,
@@ -142,7 +162,7 @@ func CaptureScreenPreviewJPEG(maxW, maxH int) ([]byte, error) {
 		return nil, fmt.Errorf("GetDIBits failed")
 	}
 
-	img := image.NewRGBA(image.Rect(0, 0, maxW, maxH))
+	img := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
 	for i := 0; i < len(bgra); i += 4 {
 		img.Pix[i] = bgra[i+2]   // R
 		img.Pix[i+1] = bgra[i+1] // G

@@ -11,3 +11,7 @@ func PrimaryGPUAndMode() (string, string) {
 func CaptureScreenPreviewJPEG(_, _ int) ([]byte, error) {
 	return nil, fmt.Errorf("screen preview unsupported on this OS")
 }
+
+func CaptureDisplayPreviewJPEG(_ DisplayInfo, _, _ int) ([]byte, error) {
+	return nil, fmt.Errorf("display preview unsupported on this OS")
+}

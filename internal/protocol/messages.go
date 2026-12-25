@@ -63,6 +63,9 @@ const (
 	TypeKickGuest           = "kick_guest"
 	TypeKicked              = "kicked"
 	TypeChatMessage         = "chat_message"
+	TypeDisplaysSync        = "displays_sync"
+	TypeSwitchDisplay       = "switch_display"
+	TypeCursorState         = "cursor_state"
 )
 
 type PermissionPreset string
@@ -74,21 +77,22 @@ const (
 )
 
 type GuestPermissions struct {
-	Gamepad  bool `json:"gamepad"`
-	Keyboard bool `json:"keyboard"`
-	Mouse    bool `json:"mouse"`
+	Gamepad       bool `json:"gamepad"`
+	Keyboard      bool `json:"keyboard"`
+	Mouse         bool `json:"mouse"`
+	VirtualCursor bool `json:"virtual_cursor"`
 }
 
 func PermissionsForPreset(preset PermissionPreset) GuestPermissions {
 	switch preset {
 	case PermViewOnly:
-		return GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false}
+		return GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false, VirtualCursor: true}
 	case PermCoopGamepad:
-		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false}
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true}
 	case PermFullControl:
-		return GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true}
+		return GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true, VirtualCursor: false}
 	default:
-		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false}
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true}
 	}
 }
 
@@ -324,35 +328,86 @@ type ConnectPersonalHost struct {
 	ClientName     string   `json:"client_name"`
 }
 
+type DisplayMeta struct {
+	ID         string `json:"id"`
+	Index      int    `json:"index"`
+	Name       string `json:"name"`
+	GPU        string `json:"gpu,omitempty"`
+	Primary    bool   `json:"primary"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	PosX       int    `json:"pos_x"`
+	PosY       int    `json:"pos_y"`
+	RefreshHz  int    `json:"refresh_hz"`
+	Resolution string `json:"resolution"`
+}
+
+type DisplayStreamSpec struct {
+	DisplayID string `json:"display_id"`
+	Index     int    `json:"index"`
+	Name      string `json:"name"`
+	BasePort  int    `json:"base_port"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	PosX      int    `json:"pos_x"`
+	PosY      int    `json:"pos_y"`
+	Primary   bool   `json:"primary"`
+	HasAudio  bool   `json:"has_audio"`
+}
+
+type DisplaysSyncMsg struct {
+	SessionID        uint32              `json:"session_id,omitempty"`
+	AllDisplays      []DisplayMeta       `json:"all_displays"`
+	ActiveStreams    []DisplayStreamSpec `json:"active_streams"`
+	GuestCanSwitch   bool                `json:"guest_can_switch"`
+	ReconnectPrimary bool                `json:"reconnect_primary,omitempty"`
+}
+
+type SwitchDisplayMsg struct {
+	SessionID  uint32   `json:"session_id,omitempty"`
+	Mode       string   `json:"mode"` // "single" | "multi"
+	DisplayIDs []string `json:"display_ids"`
+}
+
+type CursorStateMsg struct {
+	SessionID uint32 `json:"session_id,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	RealMouse bool   `json:"real_mouse"`
+	ColorHex  string `json:"color_hex,omitempty"`
+	GuestName string `json:"guest_name,omitempty"`
+}
+
 type PeerJoined struct {
-	SessionID    uint32           `json:"session_id"`
-	RoomCode     string           `json:"room_code,omitempty"`
-	IsPersonal   bool             `json:"is_personal"`
-	ClientID     string           `json:"client_id"`
-	ClientName   string           `json:"client_name"`
-	Preset       PermissionPreset `json:"preset"`
-	ClientWGPub  string           `json:"client_wg_pub"`
-	Candidates   []string         `json:"candidates"`
-	Obfs         ObfsConfig       `json:"obfs"`
-	Relay        RelayConfig      `json:"relay"`
-	HostBasePort int              `json:"host_base_port"`
-	P2PToken     string           `json:"p2p_token,omitempty"`
+	SessionID    uint32              `json:"session_id"`
+	RoomCode     string              `json:"room_code,omitempty"`
+	IsPersonal   bool                `json:"is_personal"`
+	ClientID     string              `json:"client_id"`
+	ClientName   string              `json:"client_name"`
+	Preset       PermissionPreset    `json:"preset"`
+	ClientWGPub  string              `json:"client_wg_pub"`
+	Candidates   []string            `json:"candidates"`
+	Obfs         ObfsConfig          `json:"obfs"`
+	Relay        RelayConfig         `json:"relay"`
+	HostBasePort int                 `json:"host_base_port"`
+	P2PToken     string              `json:"p2p_token,omitempty"`
+	HostDisplays []DisplayStreamSpec `json:"host_displays,omitempty"`
 }
 
 type RoomMatched struct {
-	SessionID    uint32           `json:"session_id"`
-	RoomCode     string           `json:"room_code,omitempty"`
-	IsPersonal   bool             `json:"is_personal"`
-	HostID       string           `json:"host_id"`
-	HostName     string           `json:"host_name"`
-	HostBasePort int              `json:"host_base_port"`
-	AppName      string           `json:"app_name"`
-	Preset       PermissionPreset `json:"preset"`
-	HostWGPub    string           `json:"host_wg_pub"`
-	Candidates   []string         `json:"candidates"`
-	Obfs         ObfsConfig       `json:"obfs"`
-	Relay        RelayConfig      `json:"relay"`
-	P2PToken     string           `json:"p2p_token,omitempty"`
+	SessionID    uint32              `json:"session_id"`
+	RoomCode     string              `json:"room_code,omitempty"`
+	IsPersonal   bool                `json:"is_personal"`
+	HostID       string              `json:"host_id"`
+	HostName     string              `json:"host_name"`
+	HostBasePort int                 `json:"host_base_port"`
+	AppName      string              `json:"app_name"`
+	Preset       PermissionPreset    `json:"preset"`
+	HostWGPub    string              `json:"host_wg_pub"`
+	Candidates   []string            `json:"candidates"`
+	Obfs         ObfsConfig          `json:"obfs"`
+	Relay        RelayConfig         `json:"relay"`
+	P2PToken     string              `json:"p2p_token,omitempty"`
+	HostDisplays []DisplayStreamSpec `json:"host_displays,omitempty"`
 }
 
 type UpdateCandidates struct {

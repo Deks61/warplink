@@ -416,3 +416,72 @@ func TestApolloVirtualDisplayStrictBooleanJSON(t *testing.T) {
 		t.Fatalf("expected strict JSON boolean true, got %T (%v)", val, val)
 	}
 }
+
+func TestGenerateSunshineConfigMultiDisplayOutputName(t *testing.T) {
+	conf := GenerateSunshineConfig(HostConfigOptions{
+		BasePort:     48250,
+		HostDir:      `C:\WarpLink\host_d1`,
+		OutputName:   `\\.\DISPLAY2`,
+		InstanceName: "WarpLink Display 2",
+	})
+	for _, want := range []string{
+		"port = 48250",
+		`output_name = \\.\DISPLAY2`,
+		"sunshine_name = WarpLink Display 2",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("config missing %q:\n%s", want, conf)
+		}
+	}
+
+	// Ensure VirtualCursor alone NEVER enables real mouse input in Apollo.
+	vcMask := ApolloPermMaskForGuest(protocol.GuestPermissions{
+		Gamepad:       true,
+		Keyboard:      false,
+		Mouse:         false,
+		VirtualCursor: true,
+	})
+	if vcMask&ApolloPermInputMouse != 0 || vcMask&ApolloPermInputTouch != 0 || vcMask&ApolloPermInputPen != 0 {
+		t.Fatalf("virtual cursor leaked real mouse bits: %#x", vcMask)
+	}
+	if vcMask&ApolloPermInputController == 0 {
+		t.Fatalf("expected gamepad bit set: %#x", vcMask)
+	}
+}
+
+func TestListDisplaysGeometry(t *testing.T) {
+	ds := ListDisplays()
+	if len(ds) == 0 {
+		t.Skip("no displays attached")
+	}
+	d := ds[0]
+	if d.Width <= 0 || d.Height <= 0 || d.ID == "" {
+		t.Fatalf("invalid display geometry: %+v", d)
+	}
+	if _, _, vw, vh := VirtualDesktopBounds(); vw <= 0 || vh <= 0 {
+		t.Fatalf("invalid virtual desktop bounds: w=%d h=%d", vw, vh)
+	}
+	t.Logf("Display 0: id=%s name=%q gpu=%q %dx%d@%dHz pos=(%d,%d)", d.ID, d.Name, d.GPU, d.Width, d.Height, d.RefreshHz, d.PosX, d.PosY)
+}
+
+func TestMoonlightMultiStreamArgsAndAbsoluteMouse(t *testing.T) {
+	args := BuildStreamArgs(StreamOptions{
+		HostAddr:            "127.0.0.3",
+		BasePort:            48250,
+		AppName:             "Desktop",
+		ForceAbsoluteMouse:  true,
+		DisplayModeOverride: "windowed",
+		Preset: auth.StreamPreset{
+			Resolution:    "1920x1080",
+			FPS:           60,
+			DisplayMode:   "borderless",
+			AbsoluteMouse: false,
+		},
+	})
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--absolute-mouse", "--display-mode windowed", "127.0.0.3:48250 Desktop"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in args: %s", want, joined)
+		}
+	}
+}

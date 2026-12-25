@@ -16,6 +16,7 @@ export interface GuestPermissions {
   gamepad: boolean;
   keyboard: boolean;
   mouse: boolean;
+  virtual_cursor: boolean;
 }
 
 export interface EchoCancelStatus {
@@ -41,6 +42,7 @@ export interface GuestInfo {
   rx_mbps: number;
   paired: boolean;
   client_uuid?: string;
+  cursor_color?: string;
 }
 
 export interface RoomState {
@@ -118,9 +120,29 @@ export interface SettingsDTO {
 
 export interface DisplayInfo {
   id: string;
+  index?: number;
   name: string;
+  gpu?: string;
   primary: boolean;
+  width?: number;
+  height?: number;
+  pos_x?: number;
+  pos_y?: number;
+  refresh_hz?: number;
   resolution: string;
+}
+
+export interface DisplayStreamSpec {
+  display_id: string;
+  index: number;
+  name: string;
+  base_port: number;
+  width: number;
+  height: number;
+  pos_x: number;
+  pos_y: number;
+  primary: boolean;
+  has_audio: boolean;
 }
 
 export interface ServerStatus {
@@ -276,4 +298,13 @@ export interface AppSnapshot {
   settings: SettingsDTO;
   self_gpu?: string;
   self_resolution?: string;
+  all_displays?: DisplayInfo[];
+  selected_display_ids?: string[];
+  active_display_streams?: DisplayStreamSpec[];
+  guest_can_switch_display: boolean;
+  remote_displays?: DisplayInfo[];
+  remote_active_display_ids?: string[];
+  remote_guest_can_switch: boolean;
+  client_cursor_mode?: 'off' | 'virtual' | 'real';
+  client_cursor_color?: string;
 }

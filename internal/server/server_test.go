@@ -490,3 +490,83 @@ func TestSignalingApproveDenyAndTimeout(t *testing.T) {
 		t.Fatalf("expected timeout join_denied, got %+v", toMsg)
 	}
 }
+
+func TestSignalingDisplaysSyncAndCursorStateRelay(t *testing.T) {
+	sig, err := NewSignalingServer(Config{
+		PublicHost:   "127.0.0.1",
+		PublicScheme: "ws",
+		AuthSecret:   "relay-test-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sig.Close()
+	ts := httptest.NewServer(sig.Handler())
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+
+	host, err := dialAuthClient(t, wsURL, "HostPC", "tok-disp-h", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.ws.CloseNow()
+	guest, err := dialAuthClient(t, wsURL, "GuestPC", "tok-disp-g", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.ws.CloseNow()
+
+	reqApp := false
+	host.send(t, protocol.TypeCreateRoom, protocol.CreateRoom{
+		Preset:          protocol.PermCoopGamepad,
+		HostBasePort:    48200,
+		RequireApproval: &reqApp,
+	})
+	rcEnv := host.readType(t, protocol.TypeRoomCreated)
+	rc, _ := protocol.DecodePayload[protocol.RoomCreated](rcEnv)
+
+	guest.send(t, protocol.TypeJoinRoom, protocol.JoinRoom{RoomCode: rc.RoomCode, ClientName: "GuestPC"})
+	pjEnv := host.readType(t, protocol.TypePeerJoined)
+	pj, _ := protocol.DecodePayload[protocol.PeerJoined](pjEnv)
+	_ = guest.readType(t, protocol.TypeRoomMatched)
+
+	// Host -> Guest: DisplaysSync
+	host.send(t, protocol.TypeDisplaysSync, protocol.DisplaysSyncMsg{
+		SessionID:      pj.SessionID,
+		GuestCanSwitch: true,
+		AllDisplays: []protocol.DisplayMeta{
+			{ID: `\\.\DISPLAY1`, Index: 0, Width: 1920, Height: 1080, Primary: true},
+			{ID: `\\.\DISPLAY2`, Index: 1, Width: 2560, Height: 1440, PosX: 1920},
+		},
+	})
+	dsEnv := guest.readType(t, protocol.TypeDisplaysSync)
+	ds, _ := protocol.DecodePayload[protocol.DisplaysSyncMsg](dsEnv)
+	if len(ds.AllDisplays) != 2 || !ds.GuestCanSwitch {
+		t.Fatalf("unexpected displays_sync: %+v", ds)
+	}
+
+	// Host -> Guest: CursorState
+	host.send(t, protocol.TypeCursorState, protocol.CursorStateMsg{
+		SessionID: pj.SessionID,
+		Enabled:   true,
+		RealMouse: false,
+		ColorHex:  "#4C82FB",
+	})
+	csEnv := guest.readType(t, protocol.TypeCursorState)
+	cs, _ := protocol.DecodePayload[protocol.CursorStateMsg](csEnv)
+	if !cs.Enabled || cs.RealMouse || cs.ColorHex != "#4C82FB" {
+		t.Fatalf("unexpected cursor_state: %+v", cs)
+	}
+
+	// Guest -> Host: SwitchDisplay
+	guest.send(t, protocol.TypeSwitchDisplay, protocol.SwitchDisplayMsg{
+		SessionID:  pj.SessionID,
+		Mode:       "single",
+		DisplayIDs: []string{`\\.\DISPLAY2`},
+	})
+	sdEnv := host.readType(t, protocol.TypeSwitchDisplay)
+	sd, _ := protocol.DecodePayload[protocol.SwitchDisplayMsg](sdEnv)
+	if sd.Mode != "single" || len(sd.DisplayIDs) != 1 || sd.DisplayIDs[0] != `\\.\DISPLAY2` {
+		t.Fatalf("unexpected switch_display: %+v", sd)
+	}
+}

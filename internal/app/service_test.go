@@ -18,6 +18,7 @@ import (
 	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
 	"github.com/local/warplink/internal/server"
+	"github.com/local/warplink/internal/tunnel"
 )
 
 func TestReconnectServerClearsConnectedURLSynchronously(t *testing.T) {
@@ -406,5 +407,49 @@ func TestGetChangelogFallbackAndCache(t *testing.T) {
 	}
 	if res3.Error == "" {
 		t.Fatalf("expected error message explaining fallback on 403")
+	}
+}
+
+func TestGuestPermissionsVirtualCursorMutualExclusion(t *testing.T) {
+	// Default coop preset enables virtual cursor and keeps real mouse off.
+	coop := protocol.PermissionsForPreset(protocol.PermCoopGamepad)
+	if !coop.VirtualCursor || coop.Mouse {
+		t.Fatalf("expected coop preset virtual_cursor=true mouse=false, got %+v", coop)
+	}
+
+	// Enabling real mouse must automatically disable virtual cursor.
+	got := normalizeGuestPerms(coop, protocol.GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true, VirtualCursor: true})
+	if !got.Mouse || got.VirtualCursor {
+		t.Fatalf("enabling mouse must turn off virtual_cursor, got %+v", got)
+	}
+
+	// Enabling virtual cursor must automatically disable real mouse.
+	got2 := normalizeGuestPerms(got, protocol.GuestPermissions{Gamepad: true, Keyboard: false, Mouse: true, VirtualCursor: true})
+	if got2.Mouse || got2.VirtualCursor != true {
+		// In normalizeGuestPerms when both are true and prev.Mouse==true, prev.VirtualCursor==false -> turns off Mouse!
+		t.Fatalf("enabling virtual_cursor must turn off mouse, got %+v", got2)
+	}
+
+	// Both off is valid (no pointer at all).
+	got3 := normalizeGuestPerms(got2, protocol.GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false, VirtualCursor: false})
+	if got3.Mouse || got3.VirtualCursor {
+		t.Fatalf("both false should remain allowed, got %+v", got3)
+	}
+}
+
+func TestMultiDisplayPortIsolation(t *testing.T) {
+	// Primary on 48200 -> secondary must pick a port at least 40 away so [p-5..p+21] never overlaps.
+	p1 := 48200
+	p2 := tunnel.PickFreeHostBasePortExcluding(p1+50, []int{p1})
+	diff := p2 - p1
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff < 40 {
+		t.Fatalf("ports too close (risk of collision): p1=%d p2=%d", p1, p2)
+	}
+	p3 := tunnel.PickFreeHostBasePortExcluding(p1+50, []int{p1, p2})
+	if p3 == p1 || p3 == p2 {
+		t.Fatalf("p3 collided with existing ports: p1=%d p2=%d p3=%d", p1, p2, p3)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/local/warplink/internal/audio"
 	"github.com/local/warplink/internal/auth"
+	"github.com/local/warplink/internal/cursor"
 	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
 	"github.com/local/warplink/internal/server"
@@ -39,6 +40,7 @@ type GuestInfo struct {
 	RxMbps       float64                   `json:"rx_mbps"`
 	Paired       bool                      `json:"paired"`
 	ClientUUID   string                    `json:"client_uuid,omitempty"`
+	CursorColor  string                    `json:"cursor_color,omitempty"`
 }
 
 type RoomState struct {
@@ -116,50 +118,65 @@ type AppSnapshot struct {
 	Room        RoomState            `json:"room"`
 	Client      ClientSessionState     `json:"client"`
 	EchoCancel     audio.EchoCancelStatus `json:"echo_cancel"`
-	Runtime        engine.RuntimeStatus   `json:"runtime"`
-	Settings       SettingsDTO            `json:"settings"`
-	SelfGPU        string                 `json:"self_gpu,omitempty"`
-	SelfResolution string                 `json:"self_resolution,omitempty"`
+	Runtime        engine.RuntimeStatus         `json:"runtime"`
+	Settings       SettingsDTO                  `json:"settings"`
+	SelfGPU        string                       `json:"self_gpu,omitempty"`
+	SelfResolution string                       `json:"self_resolution,omitempty"`
+	AllDisplays    []engine.DisplayInfo         `json:"all_displays,omitempty"`
+	SelectedDisplays []string                   `json:"selected_display_ids,omitempty"`
+	ActiveStreams  []protocol.DisplayStreamSpec `json:"active_display_streams,omitempty"`
+	GuestCanSwitch bool                         `json:"guest_can_switch_display"`
+	RemoteDisplays []protocol.DisplayMeta       `json:"remote_displays,omitempty"`
+	RemoteActiveIDs []string                    `json:"remote_active_display_ids,omitempty"`
+	RemoteCanSwitch bool                        `json:"remote_guest_can_switch"`
+	ClientCursorMode string                     `json:"client_cursor_mode,omitempty"` // off | virtual | real
+	ClientCursorColor string                    `json:"client_cursor_color,omitempty"`
 }
 
 type hostSession struct {
-	id         uint32
-	clientID   string
-	clientName string
-	preset     protocol.PermissionPreset
-	perms      protocol.GuestPermissions
-	node       *tunnel.WgNode
-	forwarder  *tunnel.HostForwarder
-	paired     bool
-	clientUUID string
-	lastTx     uint64
-	lastRx     uint64
-	lastSample time.Time
-	txMbps     float64
-	rxMbps     float64
+	id              uint32
+	clientID        string
+	clientName      string
+	cursorColor     string
+	preset          protocol.PermissionPreset
+	perms           protocol.GuestPermissions
+	node            *tunnel.WgNode
+	forwarder       *tunnel.HostForwarder
+	extraForwarders map[string]*tunnel.HostForwarder
+	cursorConn      net.PacketConn
+	paired          bool
+	clientUUID      string
+	lastTx          uint64
+	lastRx          uint64
+	lastSample      time.Time
+	txMbps          float64
+	rxMbps          float64
 }
 
 type clientSession struct {
-	id         uint32
-	hostName   string
-	roomCode   string
-	basePort   int
-	appName    string
-	stage      string
-	errMsg     string
-	keyPair    tunnel.KeyPair
-	node       *tunnel.WgNode
-	proxy      *tunnel.ClientProxy
-	peerReady  chan protocol.UpdateCandidates
-	pairDone   chan protocol.PairReady
-	ctx        context.Context
-	cancel     context.CancelFunc
-	lastTx     uint64
-	lastRx     uint64
-	lastSample time.Time
-	txMbps     float64
-	rxMbps     float64
-	localIP    string
+	id           uint32
+	hostName     string
+	roomCode     string
+	basePort     int
+	appName      string
+	stage        string
+	errMsg       string
+	keyPair      tunnel.KeyPair
+	node         *tunnel.WgNode
+	proxy        *tunnel.ClientProxy
+	extraProxies map[string]*tunnel.ClientProxy
+	cursorConn   net.PacketConn
+	trackedHWNDs map[int]cursor.TrackedWindow
+	peerReady    chan protocol.UpdateCandidates
+	pairDone     chan protocol.PairReady
+	ctx          context.Context
+	cancel       context.CancelFunc
+	lastTx       uint64
+	lastRx       uint64
+	lastSample   time.Time
+	txMbps       float64
+	rxMbps       float64
+	localIP      string
 }
 
 type EventEmitter func(name string, data any)
@@ -231,6 +248,16 @@ type WarpLinkService struct {
 	p2p              p2pState
 	previewCache     []byte
 	previewCacheAt   time.Time
+
+	selectedDisplays      []string
+	guestCanSwitchDisplay bool
+	secondaryHosts        map[string]*engine.HostProcess
+	cursorOverlay         *cursor.OverlayManager
+	cursorTracker         *cursor.Tracker
+	cursorState           protocol.CursorStateMsg
+	remoteDisplays        []protocol.DisplayMeta
+	remoteActiveStreams   []protocol.DisplayStreamSpec
+	guestCanSwitchRemote  bool
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
@@ -249,7 +276,9 @@ func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 		chatWaiters:      make(map[chan protocol.ChatMessage]struct{}),
 		friendLive:       make(map[string]FriendLiveStatus),
 		pendingKnocks:    make(map[string]FriendKnockPayload),
-		pendingApprovals: make(map[string]protocol.JoinRequest),
+		pendingApprovals:      make(map[string]protocol.JoinRequest),
+		guestCanSwitchDisplay: true,
+		secondaryHosts:        make(map[string]*engine.HostProcess),
 	}
 	s.loadPeerMap()
 	s.loadFriends()
@@ -323,6 +352,7 @@ func (s *WarpLinkService) Start() {
 
 func (s *WarpLinkService) Shutdown() {
 	s.cancel()
+	s.stopCursorTracker()
 	s.stopP2PListeners()
 	s.stopGlobalHotkeys()
 	s.stopLocalBridge()
@@ -330,9 +360,14 @@ func (s *WarpLinkService) Shutdown() {
 	s.StopHosting()
 	s.StopLocalServer()
 	s.mu.Lock()
+	om := s.cursorOverlay
+	s.cursorOverlay = nil
 	ws := s.ws
 	s.ws = nil
 	s.mu.Unlock()
+	if om != nil {
+		om.Close()
+	}
 	if ws != nil {
 		_ = ws.CloseNow()
 	}
@@ -400,6 +435,7 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 			RxMbps:       hs.rxMbps,
 			Paired:       hs.paired,
 			ClientUUID:   hs.clientUUID,
+			CursorColor:  hs.cursorColor,
 		})
 	}
 
@@ -442,6 +478,18 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 		inviteStr = fmt.Sprintf("%s#%s", localIP, s.roomCode)
 	}
 
+	remoteActiveIDs := make([]string, 0, len(s.remoteActiveStreams))
+	for _, sp := range s.remoteActiveStreams {
+		remoteActiveIDs = append(remoteActiveIDs, sp.DisplayID)
+	}
+	cursorMode := "off"
+	if s.cursorState.RealMouse {
+		cursorMode = "real"
+	} else if s.cursorState.Enabled {
+		cursorMode = "virtual"
+	}
+	gpuLabel, resLabel := engine.PrimaryGPUAndMode()
+
 	return AppSnapshot{
 		Server: ServerStatus{
 			Connected: s.serverOK,
@@ -470,10 +518,19 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 		},
 		Client:         cliState,
 		EchoCancel:     s.echoCancel.Status(s.cfg.EchoCancelDiscord),
-		Runtime:        st,
-		Settings:       s.settingsDTO(),
-		SelfGPU:        func() string { g, _ := engine.PrimaryGPUAndMode(); return g }(),
-		SelfResolution: func() string { _, r := engine.PrimaryGPUAndMode(); return r }(),
+		Runtime:           st,
+		Settings:          s.settingsDTO(),
+		SelfGPU:           gpuLabel,
+		SelfResolution:    resLabel,
+		AllDisplays:       engine.ListDisplays(),
+		SelectedDisplays:  s.defaultSelectedDisplaysLocked(),
+		ActiveStreams:     s.activeDisplaySpecsLocked(),
+		GuestCanSwitch:    s.guestCanSwitchDisplay,
+		RemoteDisplays:    s.remoteDisplays,
+		RemoteActiveIDs:   remoteActiveIDs,
+		RemoteCanSwitch:   s.guestCanSwitchRemote,
+		ClientCursorMode:  cursorMode,
+		ClientCursorColor: s.cursorState.ColorHex,
 	}
 }
 
@@ -694,6 +751,14 @@ func (s *WarpLinkService) StartHosting() error {
 
 	basePort = tunnel.PickFreeHostBasePort(basePort)
 
+	s.mu.RLock()
+	sel := s.defaultSelectedDisplaysLocked()
+	s.mu.RUnlock()
+	primaryOut := ""
+	if len(sel) > 0 {
+		primaryOut = sel[0]
+	}
+
 	s.log("info", fmt.Sprintf("Запуск хоста %s на порту %d...", rt.ActiveHostEngine, basePort))
 	proc := engine.NewHostProcess(rt.ActiveHostPath, rt.ActiveHostEngine, s.rt.HostDir(), engine.HostConfigOptions{
 		BasePort:   basePort,
@@ -701,6 +766,7 @@ func (s *WarpLinkService) StartHosting() error {
 		AdminPass:  adminPass,
 		AppName:    appName,
 		PacketSize: 1200,
+		OutputName: primaryOut,
 	})
 	if err := proc.Start(s.ctx); err != nil {
 		s.mu.Lock()
@@ -748,13 +814,9 @@ func (s *WarpLinkService) StopHosting() {
 	}
 	for _, hs := range sessions {
 		_ = s.sendWS(protocol.TypeKickGuest, protocol.KickGuest{SessionID: hs.id, Reason: "хост остановлен"})
-		if hs.forwarder != nil {
-			_ = hs.forwarder.Close()
-		}
-		if hs.node != nil {
-			hs.node.Close()
-		}
+		s.closeHostSessionResources(hs)
 	}
+	s.stopSecondaryHosts()
 	if proc != nil {
 		proc.Stop()
 	}
@@ -1012,12 +1074,7 @@ func (s *WarpLinkService) KickGuest(sessionID uint32) error {
 
 	_ = s.sendWS(protocol.TypeKickGuest, protocol.KickGuest{SessionID: sessionID, Reason: "отключён хостом"})
 	if hs != nil {
-		if hs.forwarder != nil {
-			_ = hs.forwarder.Close()
-		}
-		if hs.node != nil {
-			hs.node.Close()
-		}
+		s.closeHostSessionResources(hs)
 		if proc != nil && hs.clientUUID != "" {
 			_ = proc.API().UnpairClient(s.ctx, hs.clientUUID)
 		}
@@ -1065,8 +1122,9 @@ func (s *WarpLinkService) UpdateGuestPermissions(sessionID uint32, perms protoco
 		s.mu.Unlock()
 		return fmt.Errorf("сессия гостя не найдена")
 	}
-	hs.perms = perms
-	hs.preset = protocol.PresetFromPermissions(perms)
+	hs.perms = normalizeGuestPerms(hs.perms, perms)
+	hs.preset = protocol.PresetFromPermissions(hs.perms)
+	perms = hs.perms
 	knownUUID := hs.clientUUID
 	if knownUUID == "" {
 		knownUUID = s.peerMap[hs.clientID]
@@ -1074,6 +1132,17 @@ func (s *WarpLinkService) UpdateGuestPermissions(sessionID uint32, perms protoco
 	clientID := hs.clientID
 	clientName := hs.clientName
 	s.mu.Unlock()
+
+	// Always push virtual-cursor state immediately even before Apollo responds.
+	s.pushCursorStateToGuest(sessionID)
+	if !perms.VirtualCursor || perms.Mouse {
+		s.mu.RLock()
+		om := s.cursorOverlay
+		s.mu.RUnlock()
+		if om != nil {
+			om.RemoveGuest(fmt.Sprintf("%d", sessionID))
+		}
+	}
 
 	if proc == nil {
 		s.emitSnapshot()
@@ -1361,15 +1430,28 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 }
 
 func (s *WarpLinkService) DisconnectClient() {
-	s.moonlight.StopStream()
+	s.stopCursorTracker()
+	s.moonlight.StopAllStreams()
 	s.stopP2PListeners()
 	s.mu.Lock()
 	cs := s.cliSess
 	s.cliSess = nil
+	s.cursorState = protocol.CursorStateMsg{}
+	s.remoteDisplays = nil
+	s.remoteActiveStreams = nil
+	s.guestCanSwitchRemote = false
 	s.mu.Unlock()
 	if cs != nil {
 		if cs.cancel != nil {
 			cs.cancel()
+		}
+		if cs.cursorConn != nil {
+			_ = cs.cursorConn.Close()
+		}
+		for _, p := range cs.extraProxies {
+			if p != nil {
+				_ = p.Close()
+			}
 		}
 		if cs.proxy != nil {
 			_ = cs.proxy.Close()
@@ -1657,12 +1739,7 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 		isCli := s.cliSess != nil && s.cliSess.id == pl.SessionID
 		s.mu.Unlock()
 		if hs != nil {
-			if hs.forwarder != nil {
-				_ = hs.forwarder.Close()
-			}
-			if hs.node != nil {
-				hs.node.Close()
-			}
+			s.closeHostSessionResources(hs)
 			s.log("info", "Гость вышел: "+hs.clientName)
 		}
 		if isCli {
@@ -1680,6 +1757,18 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 	case protocol.TypeChatMessage:
 		cm, _ := protocol.DecodePayload[protocol.ChatMessage](env)
 		s.handleIncomingChat(cm)
+
+	case protocol.TypeDisplaysSync:
+		dm, _ := protocol.DecodePayload[protocol.DisplaysSyncMsg](env)
+		s.handleIncomingDisplaysSync(dm)
+
+	case protocol.TypeSwitchDisplay:
+		sd, _ := protocol.DecodePayload[protocol.SwitchDisplayMsg](env)
+		go s.handleIncomingSwitchDisplay(sd)
+
+	case protocol.TypeCursorState:
+		csMsg, _ := protocol.DecodePayload[protocol.CursorStateMsg](env)
+		s.handleIncomingCursorState(csMsg)
 
 	case protocol.TypeError:
 		em, _ := protocol.DecodePayload[protocol.ErrorMsg](env)
@@ -1740,17 +1829,22 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 
 	s.mu.Lock()
 	knownUUID := s.peerMap[pj.ClientID]
-	s.hostSessions[pj.SessionID] = &hostSession{
-		id:         pj.SessionID,
-		clientID:   pj.ClientID,
-		clientName: pj.ClientName,
-		preset:     pj.Preset,
-		perms:      protocol.PermissionsForPreset(pj.Preset),
-		clientUUID: knownUUID,
-		node:       node,
-		forwarder:  fwd,
-		lastSample: time.Now(),
+	guestColor := cursor.GuestColorForIndex(len(s.hostSessions))
+	hs := &hostSession{
+		id:              pj.SessionID,
+		clientID:        pj.ClientID,
+		clientName:      pj.ClientName,
+		cursorColor:     guestColor,
+		preset:          pj.Preset,
+		perms:           protocol.PermissionsForPreset(pj.Preset),
+		clientUUID:      knownUUID,
+		node:            node,
+		forwarder:       fwd,
+		extraForwarders: make(map[string]*tunnel.HostForwarder),
+		lastSample:      time.Now(),
 	}
+	s.hostSessions[pj.SessionID] = hs
+	specs := s.activeDisplaySpecsLocked()
 	s.mu.Unlock()
 
 	_ = s.sendWS(protocol.TypeUpdateCandidates, protocol.UpdateCandidates{
@@ -1758,6 +1852,10 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 		WGPubKey:   kp.PublicHex,
 		Candidates: cands,
 	})
+	s.startHostCursorUDP(hs)
+	s.syncForwardersForSession(hs, specs)
+	s.pushCursorStateToGuest(pj.SessionID)
+	s.sendDisplaysSyncTo(pj.SessionID, false)
 	go s.syncGuestApolloPermissions(pj.SessionID)
 	go s.reconcileEchoCancel()
 	if pj.P2PToken != "" {
@@ -2057,28 +2155,65 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 		return
 	}
 	cs.stage = "streaming"
+	remoteStreams := append([]protocol.DisplayStreamSpec(nil), s.remoteActiveStreams...)
+	forceAbs := s.cursorState.Enabled && !s.cursorState.RealMouse
 	s.mu.Unlock()
 	s.emitSnapshot()
 	s.log("info", fmt.Sprintf("Запуск Moonlight -> %s:%d (%s)", proxy.LocalIP(), rm.HostBasePort, cs.appName))
 
-	cmd, err := s.moonlight.StartStream(csCtx, engine.StreamOptions{
-		HostAddr: proxy.LocalIP(),
-		BasePort: rm.HostBasePort,
-		AppName:  cs.appName,
-		Preset:   s.cfg.Stream,
+	dmOverride := ""
+	if len(remoteStreams) > 1 {
+		dmOverride = "windowed"
+	}
+	primDispIdx := uint8(0)
+	primW, primH := 1920, 1080
+	if len(remoteStreams) > 0 {
+		primDispIdx = uint8(remoteStreams[0].Index)
+		if remoteStreams[0].Width > 0 && remoteStreams[0].Height > 0 {
+			primW, primH = remoteStreams[0].Width, remoteStreams[0].Height
+		}
+	}
+	pid, err := s.moonlight.StartStreamForDisplay(csCtx, "primary", primDispIdx, engine.StreamOptions{
+		HostAddr:            proxy.LocalIP(),
+		BasePort:            rm.HostBasePort,
+		AppName:             cs.appName,
+		Preset:              s.cfg.Stream,
+		ForceAbsoluteMouse:  forceAbs,
+		DisplayModeOverride: dmOverride,
 	})
 	if err != nil {
 		s.setClientError(err.Error())
 		return
 	}
+
+	s.startClientCursorUDP(cs)
+	guestDisplays := engine.ListDisplays()
+	totalStreams := 1
+	if len(remoteStreams) > 1 {
+		totalStreams = len(remoteStreams)
+	}
+	go s.placeAndTrackMoonlight(csCtx, cs, pid, 0, totalStreams, primDispIdx, primW, primH, guestDisplays)
+	if len(remoteStreams) > 1 {
+		go s.reconcileClientStreams(cs, remoteStreams, false)
+	}
 	go func() {
-		_ = cmd.Wait()
-		s.mu.Lock()
-		same := s.cliSess == cs
-		s.mu.Unlock()
-		if same {
-			s.DisconnectClient()
-			s.log("info", "Сессия стриминга завершена")
+		// Wait until all moonlight windows exit before tearing down client session.
+		for {
+			select {
+			case <-csCtx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
+			if len(s.moonlight.ActiveStreams()) == 0 {
+				s.mu.Lock()
+				same := s.cliSess == cs
+				s.mu.Unlock()
+				if same {
+					s.DisconnectClient()
+					s.log("info", "Сессия стриминга завершена")
+				}
+				return
+			}
 		}
 	}()
 }
