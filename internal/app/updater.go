@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.0".
-var AppVersion = "v0.7.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.1".
+var AppVersion = "v0.7.1"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,14 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.7.1",
+		Title:       "Фикс верстки карточек и кнопок",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.7.1",
+		Notes: "- Исправлены внутренние отступы и layout-классы в GlareCard (кнопка «Создать код комнаты» больше не прилипает к пресетам)\n" +
+			"- Зажато магнитное смещение в MagneticButton ([-5, 5]px по X и [-3, 3]px по Y), для w-full кнопок отключено",
+	},
 	{
 		Version:     "v0.7.0",
 		Title:       "Виртуальный дисплей SudoVDA и клик-сквозной HUD",
