@@ -403,3 +403,90 @@ func itoa(v int) string {
 	}
 	return string(b[i:])
 }
+
+func TestSignalingApproveDenyAndTimeout(t *testing.T) {
+	sig, err := NewSignalingServer(Config{
+		PublicHost:      "127.0.0.1",
+		PublicScheme:    "ws",
+		AuthSecret:      "approve-secret",
+		ApprovalTimeout: 180 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sig.StartUDP("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer sig.Close()
+	srv := httptest.NewServer(sig.Handler())
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	host, err := dialAuthClient(t, wsURL, "HostPC", "tok-h", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.ws.CloseNow()
+	guest, err := dialAuthClient(t, wsURL, "GuestPC", "tok-g", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.ws.CloseNow()
+
+	reqApp := true
+	host.send(t, protocol.TypeCreateRoom, protocol.CreateRoom{
+		Preset:          protocol.PermCoopGamepad,
+		HostBasePort:    48200,
+		RequireApproval: &reqApp,
+	})
+	rcEnv := host.readType(t, protocol.TypeRoomCreated)
+	rc, _ := protocol.DecodePayload[protocol.RoomCreated](rcEnv)
+
+	// 1. Deny flow.
+	guest.send(t, protocol.TypeJoinRoom, protocol.JoinRoom{RoomCode: rc.RoomCode, ClientName: "GuestPC"})
+	waEnv := guest.readType(t, protocol.TypeWaitingApproval)
+	wa, _ := protocol.DecodePayload[protocol.WaitingApproval](waEnv)
+	jrEnv := host.readType(t, protocol.TypeJoinRequest)
+	jr, _ := protocol.DecodePayload[protocol.JoinRequest](jrEnv)
+	if wa.PendingID != jr.PendingID {
+		t.Fatalf("pendingID mismatch: %s vs %s", wa.PendingID, jr.PendingID)
+	}
+	host.send(t, protocol.TypeJoinDecision, protocol.JoinDecision{
+		PendingID: jr.PendingID,
+		Approved:  false,
+		Reason:    "nope",
+	})
+	errEnv := guest.readType(t, protocol.TypeError)
+	em, _ := protocol.DecodePayload[protocol.ErrorMsg](errEnv)
+	if em.Code != "join_denied" {
+		t.Fatalf("expected join_denied, got %+v", em)
+	}
+
+	// 2. Approve flow with upgraded preset (full_control).
+	guest.send(t, protocol.TypeJoinRoom, protocol.JoinRoom{RoomCode: rc.RoomCode, ClientName: "GuestPC"})
+	_ = guest.readType(t, protocol.TypeWaitingApproval)
+	jrEnv2 := host.readType(t, protocol.TypeJoinRequest)
+	jr2, _ := protocol.DecodePayload[protocol.JoinRequest](jrEnv2)
+	host.send(t, protocol.TypeJoinDecision, protocol.JoinDecision{
+		PendingID: jr2.PendingID,
+		Approved:  true,
+		Preset:    protocol.PermFullControl,
+	})
+	pjEnv := host.readType(t, protocol.TypePeerJoined)
+	pj, _ := protocol.DecodePayload[protocol.PeerJoined](pjEnv)
+	rmEnv := guest.readType(t, protocol.TypeRoomMatched)
+	rm, _ := protocol.DecodePayload[protocol.RoomMatched](rmEnv)
+	if pj.Preset != protocol.PermFullControl || rm.Preset != protocol.PermFullControl {
+		t.Fatalf("expected upgraded full_control preset, got host=%s guest=%s", pj.Preset, rm.Preset)
+	}
+
+	// 3. Timeout flow.
+	guest.send(t, protocol.TypeJoinRoom, protocol.JoinRoom{RoomCode: rc.RoomCode, ClientName: "GuestPC"})
+	_ = guest.readType(t, protocol.TypeWaitingApproval)
+	_ = host.readType(t, protocol.TypeJoinRequest)
+	toEnv := guest.readType(t, protocol.TypeError)
+	toMsg, _ := protocol.DecodePayload[protocol.ErrorMsg](toEnv)
+	if toMsg.Code != "join_denied" {
+		t.Fatalf("expected timeout join_denied, got %+v", toMsg)
+	}
+}

@@ -3,6 +3,9 @@ import type {
   AppSnapshot,
   ChangelogResponse,
   ChatMessage,
+  DoctorReport,
+  Friend,
+  FriendLiveStatus,
   GuestPermissions,
   PermissionPreset,
   RuntimeStatus,
@@ -93,6 +96,27 @@ export const AppAPI = {
   getChatMessages: () => call<ChatMessage[]>('GetChatMessages'),
   sendChatMessage: (text: string) => call<ChatMessage>('SendChatMessage', text),
   clearChat: () => call<void>('ClearChat'),
+
+  // Friends & Approval
+  listFriends: () => call<FriendLiveStatus[]>('ListFriends'),
+  addOrUpdateFriend: (f: Partial<Friend>) => call<Friend>('AddOrUpdateFriend', f),
+  deleteFriend: (id: string) => call<void>('DeleteFriend', id),
+  inviteFriend: (id: string) => call<void>('InviteFriend', id),
+  knockFriend: (id: string) => call<void>('KnockFriend', id),
+  acceptFriendInvite: (inviteString: string) => call<void>('AcceptFriendInvite', inviteString),
+  acceptFriendKnock: (knockId: string, preset: PermissionPreset) =>
+    call<void>('AcceptFriendKnock', knockId, preset),
+  respondJoinRequest: (
+    pendingId: string,
+    approved: boolean,
+    preset: PermissionPreset,
+    trustFriend: boolean
+  ) => call<void>('RespondJoinRequest', pendingId, approved, preset, trustFriend),
+
+  // Doctor diagnostics
+  runDoctor: () => call<DoctorReport>('RunDoctor'),
+  fixDoctorItem: (id: string) => call<DoctorReport>('FixDoctorItem', id),
+  fixAllDoctor: () => call<DoctorReport>('FixAllDoctor'),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {

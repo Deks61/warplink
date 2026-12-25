@@ -63,7 +63,7 @@ export interface LocalServerStatus {
 export interface ClientSessionState {
   active: boolean;
   session_id: number;
-  stage: 'idle' | 'connecting_tunnel' | 'pairing' | 'streaming' | 'error';
+  stage: 'idle' | 'waiting_approval' | 'connecting_tunnel' | 'pairing' | 'streaming' | 'error';
   host_name: string;
   room_code?: string;
   local_proxy_ip: string;
@@ -167,6 +167,66 @@ export interface ChangelogResponse {
   source: 'github' | 'embedded';
   releases: ReleaseEntry[];
   error?: string;
+}
+
+export interface Friend {
+  id: string;
+  device_id?: string;
+  name: string;
+  radmin_ip: string;
+  trusted: boolean;
+  default_preset: PermissionPreset;
+  added_at: number;
+  last_seen?: number;
+}
+
+export interface FriendLiveStatus extends Friend {
+  online: boolean;
+  rtt_ms: number;
+  version?: string;
+  room_active: boolean;
+  hosting: boolean;
+}
+
+export interface FriendInvitePayload {
+  id: string;
+  from_device_id: string;
+  from_name: string;
+  from_ip?: string;
+  invite_string: string;
+  preset: PermissionPreset;
+}
+
+export interface FriendKnockPayload {
+  id: string;
+  from_device_id: string;
+  from_name: string;
+  from_ip: string;
+}
+
+export interface JoinRequest {
+  pending_id: string;
+  room_code: string;
+  client_id: string;
+  client_name: string;
+  preset: PermissionPreset;
+}
+
+export interface CheckItem {
+  id: string;
+  title: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+  can_auto_fix: boolean;
+  needs_admin: boolean;
+  fix_label?: string;
+}
+
+export interface DoctorReport {
+  checks: CheckItem[];
+  ok_count: number;
+  total_count: number;
+  message?: string;
 }
 
 export interface AppSnapshot {

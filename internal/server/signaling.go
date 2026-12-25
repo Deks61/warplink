@@ -22,15 +22,19 @@ import (
 )
 
 type Config struct {
-	HTTPAddr      string
-	UDPAddr       string
-	PublicHost    string
-	PublicUDPPort int
-	PublicScheme  string // "ws" or "wss"
-	AuthSecret    string
-	RoomTTL       time.Duration
-	MaxBadJoins   int
-	Logger        *slog.Logger
+	HTTPAddr            string
+	UDPAddr             string
+	PublicHost          string
+	PublicUDPPort       int
+	PublicScheme        string // "ws" or "wss"
+	AuthSecret          string
+	RoomTTL             time.Duration
+	ApprovalTimeout     time.Duration
+	MaxBadJoins         int
+	Logger              *slog.Logger
+	FriendPingHandler   http.HandlerFunc
+	FriendInviteHandler http.HandlerFunc
+	FriendKnockHandler  http.HandlerFunc
 }
 
 type peerConn struct {
@@ -65,14 +69,30 @@ func (p *peerConn) send(ctx context.Context, msgType string, payload any) error 
 }
 
 type room struct {
-	code         string
-	hostID       string
-	preset       protocol.PermissionPreset
-	hostBasePort int
-	appName      string
-	maxGuests    int
-	expiresAt    time.Time
-	guestCount   int
+	code            string
+	hostID          string
+	preset          protocol.PermissionPreset
+	hostBasePort    int
+	appName         string
+	maxGuests       int
+	requireApproval bool
+	expiresAt       time.Time
+	guestCount      int
+}
+
+type pendingJoin struct {
+	id          string
+	roomNorm    string
+	roomCode    string
+	hostID      string
+	clientID    string
+	clientName  string
+	preset      protocol.PermissionPreset
+	basePort    int
+	appName     string
+	clientWGPub string
+	clientCands []string
+	timer       *time.Timer
 }
 
 type activeSession struct {
@@ -97,13 +117,14 @@ type SignalingServer struct {
 	logger *slog.Logger
 	relay  *RelayServer
 
-	mu         sync.RWMutex
-	peers      map[string]*peerConn          // deviceID -> peerConn
-	owners     map[string]map[string]bool    // ownerHash -> set of deviceID
-	rooms      map[string]*room              // normalized 6-digit code -> room
-	sessions   map[uint32]*activeSession     // sessionID -> activeSession
-	peerSess   map[string]map[uint32]bool    // deviceID -> set of sessionIDs
-	rateLimits map[string]*rateEntry         // remoteIP -> bad room join attempts
+	mu           sync.RWMutex
+	peers        map[string]*peerConn          // deviceID -> peerConn
+	owners       map[string]map[string]bool    // ownerHash -> set of deviceID
+	rooms        map[string]*room              // normalized 6-digit code -> room
+	sessions     map[uint32]*activeSession     // sessionID -> activeSession
+	peerSess     map[string]map[uint32]bool    // deviceID -> set of sessionIDs
+	pendingJoins map[string]*pendingJoin       // pendingID -> pendingJoin
+	rateLimits   map[string]*rateEntry         // remoteIP -> bad room join attempts
 }
 
 func NewSignalingServer(cfg Config) (*SignalingServer, error) {
@@ -112,6 +133,9 @@ func NewSignalingServer(cfg Config) (*SignalingServer, error) {
 	}
 	if cfg.RoomTTL <= 0 {
 		cfg.RoomTTL = 2 * time.Hour
+	}
+	if cfg.ApprovalTimeout <= 0 {
+		cfg.ApprovalTimeout = 45 * time.Second
 	}
 	if cfg.MaxBadJoins <= 0 {
 		cfg.MaxBadJoins = 8
@@ -135,15 +159,16 @@ func NewSignalingServer(cfg Config) (*SignalingServer, error) {
 	}
 
 	return &SignalingServer{
-		cfg:        cfg,
-		logger:     cfg.Logger,
-		relay:      NewRelayServer(secret, cfg.Logger),
-		peers:      make(map[string]*peerConn),
-		owners:     make(map[string]map[string]bool),
-		rooms:      make(map[string]*room),
-		sessions:   make(map[uint32]*activeSession),
-		peerSess:   make(map[string]map[uint32]bool),
-		rateLimits: make(map[string]*rateEntry),
+		cfg:          cfg,
+		logger:       cfg.Logger,
+		relay:        NewRelayServer(secret, cfg.Logger),
+		peers:        make(map[string]*peerConn),
+		owners:       make(map[string]map[string]bool),
+		rooms:        make(map[string]*room),
+		sessions:     make(map[uint32]*activeSession),
+		peerSess:     make(map[string]map[uint32]bool),
+		pendingJoins: make(map[string]*pendingJoin),
+		rateLimits:   make(map[string]*rateEntry),
 	}, nil
 }
 
@@ -156,6 +181,15 @@ func (s *SignalingServer) Handler() http.Handler {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/relay/ws", s.relay.HandleWSSRelay)
+	if s.cfg.FriendPingHandler != nil {
+		mux.HandleFunc("/api/friend/ping", s.cfg.FriendPingHandler)
+	}
+	if s.cfg.FriendInviteHandler != nil {
+		mux.HandleFunc("/api/friend/invite", s.cfg.FriendInviteHandler)
+	}
+	if s.cfg.FriendKnockHandler != nil {
+		mux.HandleFunc("/api/friend/knock", s.cfg.FriendKnockHandler)
+	}
 	return mux
 }
 
@@ -390,6 +424,26 @@ func (s *SignalingServer) unregisterPeer(p *peerConn) {
 		}
 	}
 
+	// Cancel pending approval requests involving this peer.
+	for pid, pj := range s.pendingJoins {
+		if pj.hostID == p.id || pj.clientID == p.id {
+			if pj.timer != nil {
+				pj.timer.Stop()
+			}
+			delete(s.pendingJoins, pid)
+			if pj.hostID == p.id {
+				if cli := s.peers[pj.clientID]; cli != nil {
+					go func(c *peerConn) {
+						_ = c.send(context.Background(), protocol.TypeError, protocol.ErrorMsg{
+							Code:    "host_offline",
+							Message: "host went offline while waiting for approval",
+						})
+					}(cli)
+				}
+			}
+		}
+	}
+
 	// Tear down active sessions involving this peer.
 	if sids := s.peerSess[p.id]; sids != nil {
 		for sid := range sids {
@@ -478,6 +532,8 @@ func (s *SignalingServer) dispatch(ctx context.Context, p *peerConn, env protoco
 		s.handleCloseRoom(ctx, p, env)
 	case protocol.TypeJoinRoom:
 		s.handleJoinRoom(ctx, p, env)
+	case protocol.TypeJoinDecision:
+		s.handleJoinDecision(ctx, p, env)
 	case protocol.TypeConnectPersonalHost:
 		s.handleConnectPersonal(ctx, p, env)
 	case protocol.TypeUpdateCandidates:
@@ -562,14 +618,19 @@ func (s *SignalingServer) handleCreateRoom(ctx context.Context, p *peerConn, env
 		return
 	}
 	exp := time.Now().Add(s.cfg.RoomTTL)
+	reqApproval := false
+	if req.RequireApproval != nil {
+		reqApproval = *req.RequireApproval
+	}
 	s.rooms[code] = &room{
-		code:         code,
-		hostID:       p.id,
-		preset:       req.Preset,
-		hostBasePort: basePort,
-		appName:      req.AppName,
-		maxGuests:    req.MaxGuests,
-		expiresAt:    exp,
+		code:            code,
+		hostID:          p.id,
+		preset:          req.Preset,
+		hostBasePort:    basePort,
+		appName:         req.AppName,
+		maxGuests:       req.MaxGuests,
+		requireApproval: reqApproval,
+		expiresAt:       exp,
 	}
 	s.mu.Unlock()
 
@@ -671,17 +732,138 @@ func (s *SignalingServer) handleJoinRoom(ctx context.Context, client *peerConn, 
 		_ = client.send(ctx, protocol.TypeError, protocol.ErrorMsg{Code: "self_join", Message: "cannot join your own room"})
 		return
 	}
-	rm.guestCount++
 	preset := rm.preset
 	basePort := rm.hostBasePort
 	appName := rm.appName
+	requireApproval := rm.requireApproval
+	if !requireApproval {
+		rm.guestCount++
+	}
 	s.mu.Unlock()
 
 	clientName := strings.TrimSpace(req.ClientName)
 	if clientName == "" {
 		clientName = client.deviceName
 	}
-	s.establishSession(ctx, host, client, protocol.FormatRoomCode(norm), false, preset, basePort, appName, clientName, req.WGPubKey, req.Candidates)
+	formatted := protocol.FormatRoomCode(norm)
+
+	if requireApproval {
+		var idBuf [8]byte
+		_, _ = rand.Read(idBuf[:])
+		pendingID := hex.EncodeToString(idBuf[:])
+
+		timeout := s.cfg.ApprovalTimeout
+		timer := time.AfterFunc(timeout, func() {
+			s.expirePendingJoin(pendingID)
+		})
+
+		s.mu.Lock()
+		s.pendingJoins[pendingID] = &pendingJoin{
+			id:          pendingID,
+			roomNorm:    norm,
+			roomCode:    formatted,
+			hostID:      host.id,
+			clientID:    client.id,
+			clientName:  clientName,
+			preset:      preset,
+			basePort:    basePort,
+			appName:     appName,
+			clientWGPub: req.WGPubKey,
+			clientCands: req.Candidates,
+			timer:       timer,
+		}
+		s.mu.Unlock()
+
+		_ = client.send(ctx, protocol.TypeWaitingApproval, protocol.WaitingApproval{
+			PendingID:  pendingID,
+			RoomCode:   formatted,
+			HostName:   host.deviceName,
+			TimeoutSec: int(timeout.Seconds()),
+		})
+		_ = host.send(ctx, protocol.TypeJoinRequest, protocol.JoinRequest{
+			PendingID:  pendingID,
+			RoomCode:   formatted,
+			ClientID:   client.id,
+			ClientName: clientName,
+			Preset:     preset,
+		})
+		return
+	}
+
+	s.establishSession(ctx, host, client, formatted, false, preset, basePort, appName, clientName, req.WGPubKey, req.Candidates)
+}
+
+func (s *SignalingServer) expirePendingJoin(pendingID string) {
+	s.mu.Lock()
+	pj := s.pendingJoins[pendingID]
+	if pj == nil {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.pendingJoins, pendingID)
+	cli := s.peers[pj.clientID]
+	s.mu.Unlock()
+
+	if cli != nil {
+		_ = cli.send(context.Background(), protocol.TypeError, protocol.ErrorMsg{
+			Code:    "join_denied",
+			Message: "хост не ответил на запрос вовремя",
+		})
+	}
+}
+
+func (s *SignalingServer) handleJoinDecision(ctx context.Context, host *peerConn, env protocol.Envelope) {
+	dec, err := protocol.DecodePayload[protocol.JoinDecision](env)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	pj := s.pendingJoins[dec.PendingID]
+	if pj == nil || pj.hostID != host.id {
+		s.mu.Unlock()
+		return
+	}
+	if pj.timer != nil {
+		pj.timer.Stop()
+	}
+	delete(s.pendingJoins, dec.PendingID)
+	cli := s.peers[pj.clientID]
+	rm := s.rooms[pj.roomNorm]
+	if dec.Approved {
+		if rm == nil || time.Now().After(rm.expiresAt) || rm.guestCount >= rm.maxGuests {
+			s.mu.Unlock()
+			if cli != nil {
+				_ = cli.send(ctx, protocol.TypeError, protocol.ErrorMsg{
+					Code:    "room_full",
+					Message: "комната закрыта или заполнена",
+				})
+			}
+			return
+		}
+		rm.guestCount++
+	}
+	s.mu.Unlock()
+
+	if cli == nil {
+		return
+	}
+	if !dec.Approved {
+		reason := strings.TrimSpace(dec.Reason)
+		if reason == "" {
+			reason = "хост отклонил запрос на подключение"
+		}
+		_ = cli.send(ctx, protocol.TypeError, protocol.ErrorMsg{
+			Code:    "join_denied",
+			Message: reason,
+		})
+		return
+	}
+
+	preset := pj.preset
+	if dec.Preset.Valid() {
+		preset = dec.Preset
+	}
+	s.establishSession(ctx, host, cli, pj.roomCode, false, preset, pj.basePort, pj.appName, pj.clientName, pj.clientWGPub, pj.clientCands)
 }
 
 func (s *SignalingServer) handleConnectPersonal(ctx context.Context, client *peerConn, env protocol.Envelope) {

@@ -12,8 +12,10 @@ import {
   Server,
   Settings,
   Square,
+  Stethoscope,
   Terminal,
   Trash2,
+  UserCheck,
   Users,
   Wifi,
   WifiOff,
@@ -24,7 +26,13 @@ import { AppAPI, hasWailsRuntime, onEvent, onSetupProgress, WindowControls } fro
 import type {
   AppSnapshot,
   ChatMessage,
+  DoctorReport,
+  Friend,
+  FriendInvitePayload,
+  FriendKnockPayload,
+  FriendLiveStatus,
   GuestPermissions,
+  JoinRequest,
   LogEntry,
   PermissionPreset,
   RouteMode,
@@ -43,13 +51,16 @@ import {
   type IslandMode,
 } from './components/fx';
 import { ToastStack, type ToastItem } from './components/ui';
+import { ApprovalModal } from './modals/ApprovalModal';
 import { ChangelogModal } from './modals/ChangelogModal';
 import { CoopView, GuestLiveRow } from './views/CoopView';
+import { DoctorView } from './views/DoctorView';
+import { FriendsView } from './views/FriendsView';
 import { MyPCsView } from './views/MyPCsView';
 import { RuntimeView } from './views/RuntimeView';
 import { SettingsView } from './views/SettingsView';
 
-type Tab = 'coop' | 'pcs' | 'runtime' | 'settings';
+type Tab = 'coop' | 'friends' | 'pcs' | 'doctor' | 'runtime' | 'settings';
 
 const ROUTE_LABEL: Record<RouteMode, string> = {
   connecting: 'Поиск...',
@@ -128,6 +139,12 @@ export default function App() {
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [hasNewVersionBadge, setHasNewVersionBadge] = useState(false);
 
+  const [friends, setFriends] = useState<FriendLiveStatus[]>([]);
+  const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(null);
+  const [joinReq, setJoinReq] = useState<JoinRequest | null>(null);
+  const [friendInvite, setFriendInvite] = useState<FriendInvitePayload | null>(null);
+  const [friendKnock, setFriendKnock] = useState<FriendKnockPayload | null>(null);
+
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
 
@@ -152,6 +169,10 @@ export default function App() {
 
     AppAPI.getChatMessages()
       .then((msgs) => setChatMessages(Array.isArray(msgs) ? msgs : []))
+      .catch(() => {});
+
+    AppAPI.listFriends()
+      .then((list) => setFriends(Array.isArray(list) ? list : []))
       .catch(() => {});
 
     AppAPI.checkUpdate()
@@ -194,6 +215,27 @@ export default function App() {
         setChatMessages([]);
         setUnreadChat(0);
       }),
+      onEvent<FriendLiveStatus[]>('app:friends', (list) => {
+        if (Array.isArray(list)) setFriends(list);
+      }),
+      onEvent<JoinRequest>('app:join_request', (jr) => {
+        if (jr) setJoinReq(jr);
+      }),
+      onEvent<FriendInvitePayload>('app:friend_invite', (inv) => {
+        if (inv) setFriendInvite(inv);
+      }),
+      onEvent<FriendKnockPayload>('app:friend_knock', (kn) => {
+        if (kn) setFriendKnock(kn);
+      }),
+      onEvent<{ level: string; count: number }>('app:panic', (ev) => {
+        if (!ev) return;
+        notify(
+          ev.level === 'kicked'
+            ? `ПАНИКА (x2): отключено гостей — ${ev.count}`
+            : `ПАНИКА: мышь и клава отобраны (${ev.count}). Нажми Ctrl+Alt+Z ещё раз для кика!`,
+          'err'
+        );
+      }),
     ];
 
     return () => offs.forEach((off) => off());
@@ -209,11 +251,13 @@ export default function App() {
   const dockItems: DockItem<Tab>[] = useMemo(
     () => [
       { id: 'coop', label: 'Кооп', icon: Users, badge: snap?.room.guests.length || undefined },
+      { id: 'friends', label: 'Друзья', icon: UserCheck, badge: friends.filter((f) => f.online).length || undefined },
       { id: 'pcs', label: 'Мои ПК', icon: Monitor },
+      { id: 'doctor', label: 'Doctor', icon: Stethoscope },
       { id: 'runtime', label: 'Рантайм', icon: Download },
       { id: 'settings', label: 'Опции', icon: Settings },
     ],
-    [snap?.room.guests.length]
+    [snap?.room.guests.length, friends]
   );
 
   const islandProps = useMemo<{
@@ -227,6 +271,15 @@ export default function App() {
   }>(() => {
     if (!snap) {
       return { mode: 'idle', online: false, label: 'Загрузка...', pingMs: 0 };
+    }
+    if (joinReq) {
+      return { mode: 'alert', online: true, label: `${joinReq.client_name} просится в комнату!`, pingMs: 0 };
+    }
+    if (friendInvite) {
+      return { mode: 'alert', online: true, label: `${friendInvite.from_name} зовёт в комнату`, pingMs: 0 };
+    }
+    if (friendKnock) {
+      return { mode: 'alert', online: true, label: `${friendKnock.from_name} стучится!`, pingMs: 0 };
     }
     if (snap.client.active) {
       return {
@@ -269,7 +322,7 @@ export default function App() {
       label: snap.server.connected ? 'Сервер на связи' : 'Оффлайн',
       pingMs: snap.server.ping_ms,
     };
-  }, [snap, updateInfo]);
+  }, [snap, updateInfo, joinReq, friendInvite, friendKnock]);
 
   const runAction = async (key: string, fn: () => Promise<void>, okMsg?: string) => {
     setBusy(key);
@@ -489,6 +542,8 @@ export default function App() {
                       <div className={`text-xs mt-1 font-mono ${snap.client.stage === 'error' ? 'text-crimson' : 'text-mute'}`}>
                         {snap.client.stage === 'error'
                           ? snap.client.error
+                          : snap.client.stage === 'waiting_approval'
+                          ? 'Ждём одобрения от хоста...'
                           : snap.client.stage === 'connecting_tunnel'
                           ? 'Поднимаем шифрованный туннель...'
                           : snap.client.stage === 'pairing'
@@ -609,6 +664,58 @@ export default function App() {
                           void runAction(`perm-${sid}`, () => AppAPI.updateGuestPermissions(sid, perms))
                         }
                         onKickGuest={(sid) => void runAction(`kick-${sid}`, () => AppAPI.kickGuest(sid))}
+                      />
+                    )}
+
+                    {tab === 'friends' && (
+                      <FriendsView
+                        friends={friends}
+                        busy={busy}
+                        onSaveFriend={async (f: Partial<Friend>) => {
+                          await runAction('friend-add', async () => {
+                            await AppAPI.addOrUpdateFriend(f);
+                            const next = await AppAPI.listFriends();
+                            setFriends(next);
+                          }, 'Список друзей обновлён');
+                        }}
+                        onDeleteFriend={(id) =>
+                          void runAction(`del-${id}`, async () => {
+                            await AppAPI.deleteFriend(id);
+                            setFriends(await AppAPI.listFriends());
+                          }, 'Друг удалён')
+                        }
+                        onInvite={(id) =>
+                          void runAction(`inv-${id}`, () => AppAPI.inviteFriend(id), 'Инвайт отправлен')
+                        }
+                        onKnock={(id) =>
+                          void runAction(`kn-${id}`, () => AppAPI.knockFriend(id), 'Постучался к другу')
+                        }
+                      />
+                    )}
+
+                    {tab === 'doctor' && (
+                      <DoctorView
+                        report={doctorReport}
+                        busy={busy}
+                        onRun={() =>
+                          void runAction('doc-run', async () => {
+                            setDoctorReport(await AppAPI.runDoctor());
+                          })
+                        }
+                        onFix={(id) =>
+                          void runAction(`doc-${id}`, async () => {
+                            const rep = await AppAPI.fixDoctorItem(id);
+                            setDoctorReport(rep);
+                            if (rep.message) notify(rep.message, 'ok');
+                          })
+                        }
+                        onFixAll={() =>
+                          void runAction('doc-all', async () => {
+                            const rep = await AppAPI.fixAllDoctor();
+                            setDoctorReport(rep);
+                            if (rep.message) notify(rep.message, 'ok');
+                          })
+                        }
                       />
                     )}
 
@@ -875,6 +982,26 @@ export default function App() {
           updateInfo={updateInfo}
           updating={updating}
           onApplyUpdate={() => void handleApplyUpdate()}
+        />
+
+        <ApprovalModal
+          joinReq={joinReq}
+          friendInvite={friendInvite}
+          friendKnock={friendKnock}
+          onRespondJoin={(pendingId, approved, preset, trust) => {
+            setJoinReq(null);
+            void runAction('join-dec', () => AppAPI.respondJoinRequest(pendingId, approved, preset, trust));
+          }}
+          onAcceptInvite={(inviteStr) => {
+            setFriendInvite(null);
+            void runAction('inv-acc', () => AppAPI.acceptFriendInvite(inviteStr));
+          }}
+          onDismissInvite={() => setFriendInvite(null)}
+          onAcceptKnock={(knockId, preset) => {
+            setFriendKnock(null);
+            void runAction('kn-acc', () => AppAPI.acceptFriendKnock(knockId, preset), 'Комната создана, инвайт отправлен!');
+          }}
+          onDismissKnock={() => setFriendKnock(null)}
         />
       </div>
     </MotionConfig>

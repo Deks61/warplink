@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.4.0".
-var AppVersion = "v0.4.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.5.0".
+var AppVersion = "v0.5.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.5.0",
+		Title:       "Друзья, Approve/Deny, Паника Ctrl+Alt+Z и Диагност",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.5.0",
+		Notes: "- Список друзей (friends.json) с авто-пингом по Radmin IP, «Позвать» и «Постучаться» в 1 клик\n" +
+			"- Approve / Deny попап при входе (до туннеля, без 12с таймаута) + галочка «Доверенный друг»\n" +
+			"- Глобальный хоткей паники Ctrl+Alt+Z (1x отбирает мышь/клаву, 2x кикает всех)\n" +
+			"- Диагност (Doctor): 7 проверок (Radmin, Firewall, Zapret, Apollo, Moonlight.ini, драйверы, аудио) + автофикс",
+	},
 	{
 		Version:     "v0.4.0",
 		Title:       "Spatial Obsidian HUD & История релизов",

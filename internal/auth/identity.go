@@ -53,6 +53,7 @@ type Config struct {
 	PreferRelay          bool         `json:"prefer_relay"`
 	EchoCancelDiscord    bool         `json:"echo_cancel_discord"`
 	EchoCancelConfigured bool         `json:"echo_cancel_configured"`
+	OverlayHotkey        string       `json:"overlay_hotkey,omitempty"`
 	Stream               StreamPreset `json:"stream"`
 	ApolloAdminUser string       `json:"apollo_admin_user"`
 	ApolloAdminPass string       `json:"apollo_admin_pass"`
@@ -153,6 +154,10 @@ func (c *Config) normalize() bool {
 	if !c.EchoCancelConfigured {
 		c.EchoCancelDiscord = true
 		c.EchoCancelConfigured = true
+		changed = true
+	}
+	if c.OverlayHotkey == "" {
+		c.OverlayHotkey = "ctrl+shift+o"
 		changed = true
 	}
 	if c.Stream.Resolution == "" {

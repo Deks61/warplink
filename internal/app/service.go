@@ -216,24 +216,36 @@ type WarpLinkService struct {
 	changelogCache   []ReleaseEntry
 	changelogSource  string
 	changelogCacheAt time.Time
+
+	friends          []Friend
+	friendLive       map[string]FriendLiveStatus
+	pendingKnocks    map[string]FriendKnockPayload
+	pendingApprovals map[string]protocol.JoinRequest
+	hotkeys          hotkeyManager
+	lastPanicAt      time.Time
+	overlay          overlayState
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 	rt := engine.NewRuntimeManager(baseDir)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &WarpLinkService{
-		cfg:          cfg,
-		rt:           rt,
-		moonlight:    engine.NewMoonlightRunner(rt.MoonlightDir()),
-		echoCancel:   audio.NewEchoCanceller(rt.HostDir()),
-		ctx:          ctx,
-		cancel:       cancel,
-		reconnectCh:  make(chan struct{}, 1),
-		hostSessions: make(map[uint32]*hostSession),
-		peerMap:      make(map[string]string),
-		chatWaiters:  make(map[chan protocol.ChatMessage]struct{}),
+		cfg:              cfg,
+		rt:               rt,
+		moonlight:        engine.NewMoonlightRunner(rt.MoonlightDir()),
+		echoCancel:       audio.NewEchoCanceller(rt.HostDir()),
+		ctx:              ctx,
+		cancel:           cancel,
+		reconnectCh:      make(chan struct{}, 1),
+		hostSessions:     make(map[uint32]*hostSession),
+		peerMap:          make(map[string]string),
+		chatWaiters:      make(map[chan protocol.ChatMessage]struct{}),
+		friendLive:       make(map[string]FriendLiveStatus),
+		pendingKnocks:    make(map[string]FriendKnockPayload),
+		pendingApprovals: make(map[string]protocol.JoinRequest),
 	}
 	s.loadPeerMap()
+	s.loadFriends()
 	return s
 }
 
@@ -286,13 +298,23 @@ func (s *WarpLinkService) SetEmitter(fn EventEmitter) {
 
 func (s *WarpLinkService) Start() {
 	s.startLocalBridge()
-	s.wg.Add(2)
+	s.startGlobalHotkeys()
+	s.wg.Add(3)
 	go s.serverLoop()
 	go s.statsLoop()
+	go s.friendsPingLoop()
+	// Softly spin up local Radmin listener so friends see online status & can invite/knock immediately
+	// without overriding the configured/active signaling ServerURL.
+	go func() {
+		if _, err := s.startLocalServer(false); err != nil {
+			s.log("warn", "Фоновый Radmin-узел не запустился: "+err.Error())
+		}
+	}()
 }
 
 func (s *WarpLinkService) Shutdown() {
 	s.cancel()
+	s.stopGlobalHotkeys()
 	s.stopLocalBridge()
 	s.DisconnectClient()
 	s.StopHosting()
@@ -726,11 +748,15 @@ func (s *WarpLinkService) StopHosting() {
 }
 
 func (s *WarpLinkService) StartLocalServer() (string, error) {
+	return s.startLocalServer(true)
+}
+
+func (s *WarpLinkService) startLocalServer(switchClient bool) (string, error) {
 	const localURL = "ws://127.0.0.1:8080/ws"
 	s.mu.Lock()
 	if s.localSrvRunning {
 		ip := s.localSrvIP
-		needSwitch := s.cfg.ServerURL != localURL || s.connectedURL != localURL || !s.serverOK
+		needSwitch := switchClient && (s.cfg.ServerURL != localURL || s.connectedURL != localURL || !s.serverOK)
 		if needSwitch {
 			s.cfg.ServerURL = localURL
 			_ = s.cfg.Save()
@@ -746,11 +772,14 @@ func (s *WarpLinkService) StartLocalServer() (string, error) {
 
 	pubIP, isRadmin := detectRadminOrLANIP()
 	sig, err := server.NewSignalingServer(server.Config{
-		HTTPAddr:      ":8080",
-		UDPAddr:       ":51820",
-		PublicHost:    pubIP,
-		PublicUDPPort: 51820,
-		PublicScheme:  "ws",
+		HTTPAddr:            ":8080",
+		UDPAddr:             ":51820",
+		PublicHost:          pubIP,
+		PublicUDPPort:       51820,
+		PublicScheme:        "ws",
+		FriendPingHandler:   s.handleFriendPingHTTP,
+		FriendInviteHandler: s.handleFriendInviteHTTP,
+		FriendKnockHandler:  s.handleFriendKnockHTTP,
 	})
 	if err != nil {
 		return "", err
@@ -789,13 +818,17 @@ func (s *WarpLinkService) StartLocalServer() (string, error) {
 	s.localSrvIP = pubIP
 	s.localSrvRadmin = isRadmin
 	s.localSrvErr = ""
-	s.cfg.ServerURL = "ws://127.0.0.1:8080/ws"
-	_ = s.cfg.Save()
+	if switchClient {
+		s.cfg.ServerURL = "ws://127.0.0.1:8080/ws"
+		_ = s.cfg.Save()
+	}
 	s.mu.Unlock()
 
-	s.ReconnectServer()
-	// Wait up to 5s for local client to authenticate against embedded server.
-	s.waitForServerURL(localURL, 5*time.Second)
+	if switchClient {
+		s.ReconnectServer()
+		// Wait up to 5s for local client to authenticate against embedded server.
+		s.waitForServerURL(localURL, 5*time.Second)
+	}
 
 	kind := "LAN"
 	if isRadmin {
@@ -914,10 +947,12 @@ func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName s
 		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: oldCode})
 	}
 
+	reqApproval := true
 	err := s.sendWS(protocol.TypeCreateRoom, protocol.CreateRoom{
-		Preset:       preset,
-		HostBasePort: activePort,
-		AppName:      appName,
+		Preset:          preset,
+		HostBasePort:    activePort,
+		AppName:         appName,
+		RequireApproval: &reqApproval,
 	})
 	if err != nil {
 		return "", fmt.Errorf("нет связи с сервером сигналинга: %w", err)
@@ -1524,6 +1559,33 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 		s.mu.Unlock()
 		s.emitSnapshot()
 
+	case protocol.TypeJoinRequest:
+		jr, _ := protocol.DecodePayload[protocol.JoinRequest](env)
+		if trusted, preset := s.isTrustedFriend(jr.ClientID); trusted {
+			_ = s.sendWS(protocol.TypeJoinDecision, protocol.JoinDecision{
+				PendingID: jr.PendingID,
+				Approved:  true,
+				Preset:    preset,
+			})
+			s.log("info", fmt.Sprintf("Доверенный друг %s подключён автоматически (%s)", jr.ClientName, preset))
+		} else {
+			s.mu.Lock()
+			s.pendingApprovals[jr.PendingID] = jr
+			s.mu.Unlock()
+			s.emitEvent("app:join_request", jr)
+			s.log("info", fmt.Sprintf("Запрос на вход от %s — ждёт твоего одобрения", jr.ClientName))
+		}
+
+	case protocol.TypeWaitingApproval:
+		wa, _ := protocol.DecodePayload[protocol.WaitingApproval](env)
+		s.mu.Lock()
+		if s.cliSess != nil {
+			s.cliSess.stage = "waiting_approval"
+			s.cliSess.hostName = wa.HostName
+		}
+		s.mu.Unlock()
+		s.emitSnapshot()
+
 	case protocol.TypePeerJoined:
 		pj, _ := protocol.DecodePayload[protocol.PeerJoined](env)
 		go s.handleHostPeerJoined(pj)
@@ -1602,7 +1664,7 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 		em, _ := protocol.DecodePayload[protocol.ErrorMsg](env)
 		s.log("error", "Сервер: "+em.Message)
 		s.mu.RLock()
-		hasPendingCli := s.cliSess != nil && s.cliSess.id == 0 && s.cliSess.stage == "connecting_tunnel"
+		hasPendingCli := s.cliSess != nil && s.cliSess.id == 0 && (s.cliSess.stage == "connecting_tunnel" || s.cliSess.stage == "waiting_approval")
 		s.mu.RUnlock()
 		if hasPendingCli {
 			s.setClientError(em.Message)

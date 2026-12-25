@@ -51,6 +51,9 @@ const (
 	TypeCloseRoom           = "close_room"
 	TypeRoomClosed          = "room_closed"
 	TypeJoinRoom            = "join_room"
+	TypeJoinRequest         = "join_request"
+	TypeWaitingApproval     = "waiting_approval"
+	TypeJoinDecision        = "join_decision"
 	TypeRoomMatched         = "room_matched"
 	TypePeerJoined          = "peer_joined"
 	TypePeerLeft            = "peer_left"
@@ -263,10 +266,33 @@ type RelayConfig struct {
 }
 
 type CreateRoom struct {
-	Preset       PermissionPreset `json:"preset"`
-	MaxGuests    int              `json:"max_guests,omitempty"`
-	HostBasePort int              `json:"host_base_port"`
-	AppName      string           `json:"app_name,omitempty"`
+	Preset          PermissionPreset `json:"preset"`
+	MaxGuests       int              `json:"max_guests,omitempty"`
+	HostBasePort    int              `json:"host_base_port"`
+	AppName         string           `json:"app_name,omitempty"`
+	RequireApproval *bool            `json:"require_approval,omitempty"`
+}
+
+type JoinRequest struct {
+	PendingID  string           `json:"pending_id"`
+	RoomCode   string           `json:"room_code"`
+	ClientID   string           `json:"client_id"`
+	ClientName string           `json:"client_name"`
+	Preset     PermissionPreset `json:"preset"`
+}
+
+type WaitingApproval struct {
+	PendingID  string `json:"pending_id"`
+	RoomCode   string `json:"room_code"`
+	HostName   string `json:"host_name"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
+type JoinDecision struct {
+	PendingID string           `json:"pending_id"`
+	Approved  bool             `json:"approved"`
+	Preset    PermissionPreset `json:"preset,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
 }
 
 type RoomCreated struct {
