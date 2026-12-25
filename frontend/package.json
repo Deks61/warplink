@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/geist-mono": "^6.0.0",
+    "@fontsource/inter": "^6.0.0",
     "@wailsio/runtime": "^3.2.0",
     "lucide-react": "^0.540.0",
     "motion": "^15.0.3",

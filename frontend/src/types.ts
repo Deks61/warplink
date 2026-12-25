@@ -153,6 +153,22 @@ export interface UpdateInfo {
   notes: string;
 }
 
+export interface ReleaseEntry {
+  version: string;
+  title: string;
+  notes: string;
+  published_at: string;
+  release_url: string;
+  is_current: boolean;
+}
+
+export interface ChangelogResponse {
+  current_version: string;
+  source: 'github' | 'embedded';
+  releases: ReleaseEntry[];
+  error?: string;
+}
+
 export interface AppSnapshot {
   server: ServerStatus;
   local_server: LocalServerStatus;

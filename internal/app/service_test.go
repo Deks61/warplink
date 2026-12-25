@@ -334,3 +334,77 @@ func TestChatBridgeLongPollAndSend(t *testing.T) {
 		t.Fatalf("unexpected full chat history: %+v", all.Messages)
 	}
 }
+
+func TestGetChangelogFallbackAndCache(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := auth.LoadOrCreate(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWarpLinkService(cfg, dir)
+	defer svc.Shutdown()
+
+	var hits int
+	statusCode := http.StatusOK
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if statusCode != http.StatusOK {
+			w.WriteHeader(statusCode)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"tag_name":     AppVersion,
+				"name":         "Test Current Release",
+				"body":         "- Line 1\n- Line 2",
+				"published_at": "2026-12-25T20:00:00Z",
+				"html_url":     "https://github.com/Deks61/warplink/releases/tag/" + AppVersion,
+			},
+			{
+				"tag_name":     "v0.3.2",
+				"name":         "Prev Release",
+				"body":         "- Old stuff",
+				"published_at": "2026-12-24T12:00:00Z",
+				"html_url":     "https://github.com/Deks61/warplink/releases/tag/v0.3.2",
+			},
+			{
+				"tag_name": "v9.9.9",
+				"name":     "Draft",
+				"draft":    true,
+			},
+		})
+	}))
+	defer ts.Close()
+
+	svc.githubAPIBase = ts.URL
+
+	// 1. Fresh GitHub fetch returns 2 non-draft entries and marks IsCurrent.
+	res1 := svc.GetChangelog()
+	if res1.Source != "github" || len(res1.Releases) != 2 || hits != 1 {
+		t.Fatalf("unexpected res1: source=%s len=%d hits=%d err=%s", res1.Source, len(res1.Releases), hits, res1.Error)
+	}
+	if !res1.Releases[0].IsCurrent || res1.Releases[0].PublishedAt != "2026-12-25" {
+		t.Fatalf("expected current version marked and date trimmed, got %+v", res1.Releases[0])
+	}
+
+	// 2. Second call uses cache (no extra HTTP hit).
+	res2 := svc.GetChangelog()
+	if res2.Source != "github" || hits != 1 {
+		t.Fatalf("expected cache hit, got source=%s hits=%d", res2.Source, hits)
+	}
+
+	// 3. Expire cache & simulate HTTP 403 rate-limit -> embedded fallback.
+	svc.mu.Lock()
+	svc.changelogCacheAt = time.Time{}
+	svc.mu.Unlock()
+	statusCode = http.StatusForbidden
+
+	res3 := svc.GetChangelog()
+	if res3.Source != "embedded" || len(res3.Releases) == 0 {
+		t.Fatalf("expected embedded fallback on 403, got source=%s len=%d", res3.Source, len(res3.Releases))
+	}
+	if res3.Error == "" {
+		t.Fatalf("expected error message explaining fallback on 403")
+	}
+}

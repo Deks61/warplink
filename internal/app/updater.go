@@ -12,10 +12,14 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.3.2".
-var AppVersion = "v0.3.2"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.4.0".
+var AppVersion = "v0.4.0"
 
-const githubUpdateRepo = "Deks61/warplink"
+const (
+	githubUpdateRepo     = "Deks61/warplink"
+	defaultGithubAPIBase = "https://api.github.com"
+	changelogCacheTTL    = 10 * time.Minute
+)
 
 type UpdateInfo struct {
 	CurrentVersion string `json:"current_version"`
@@ -24,6 +28,212 @@ type UpdateInfo struct {
 	DownloadURL    string `json:"download_url"`
 	ReleaseURL     string `json:"release_url"`
 	Notes          string `json:"notes"`
+}
+
+type ReleaseEntry struct {
+	Version     string `json:"version"`
+	Title       string `json:"title"`
+	Notes       string `json:"notes"`
+	PublishedAt string `json:"published_at"`
+	ReleaseURL  string `json:"release_url"`
+	IsCurrent   bool   `json:"is_current"`
+}
+
+type ChangelogResponse struct {
+	CurrentVersion string         `json:"current_version"`
+	Source         string         `json:"source"` // "github" | "embedded"
+	Releases       []ReleaseEntry `json:"releases"`
+	Error          string         `json:"error,omitempty"`
+}
+
+var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.4.0",
+		Title:       "Spatial Obsidian HUD & История релизов",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.4.0",
+		Notes: "- Полный редизайн Spatial Obsidian HUD (Raycast + Supabase)\n" +
+			"- Локальные шрифты Inter и Geist Mono\n" +
+			"- Новые FX-анимации: WebGL2 Aurora, DynamicIsland, ElectricBorder, BorderTrail, GlareCard, DecryptedText, SlidingNumber, MagneticButton, GlassDock\n" +
+			"- Кастомные стеклянные дропдауны, очередь тостов и кнопка «Список изменений»\n" +
+			"- Декомпозиция фронтенда на модули views/ и modals/ + кнопка сброса токена владельца",
+	},
+	{
+		Version:     "v0.3.2",
+		Title:       "MagicUI + Motion анимации",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.3.2",
+		Notes: "- Добавлены MotionConfig, плавные переходы вкладок и spring-переключатели\n" +
+			"- Обновлена визуальная иерархия карточек Obsidian Craft",
+	},
+	{
+		Version:     "v0.3.0",
+		Title:       "Встроенный чат комнаты и локальный ИИ-мост",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.3.0",
+		Notes: "- Встроенный чат комнаты с бейджами непрочитанных и поддержкой UTF-8\n" +
+			"- Локальный HTTP-мост 127.0.0.1:48299 для ИИ-помощника",
+	},
+	{
+		Version:     "v0.2.2",
+		Title:       "Абсолютная мышь и очистка старых хостов",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.2.2",
+		Notes: "- Добавлен тумблер «Абсолютная мышь (рабочий стол / ИИ)»\n" +
+			"- Автоочистка дублей в portable Moonlight.ini при подключении",
+	},
+	{
+		Version:     "v0.2.0",
+		Title:       "Живые права гостей и эхоподавление Discord",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.2.0",
+		Notes: "- Переключение прав Геймпад / Клавиатура / Мышь прямо во время стрима\n" +
+			"- WASAPI + WinRT эхоподавление для Discord, Vesktop и Telegram",
+	},
+	{
+		Version:     "v0.1.7",
+		Title:       "Фиксы аудио, авто-спаривания и вкладок браузера",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.1.7",
+		Notes: "- Добавлено --audio-on-host чтобы звук хоста не переключался на Steam Streaming Speakers\n" +
+			"- Проверка IsPaired() избавила от всплывающих вкладок /pin в браузере",
+	},
+}
+
+func (s *WarpLinkService) getGithubAPIBase() string {
+	s.mu.RLock()
+	base := strings.TrimRight(s.githubAPIBase, "/")
+	s.mu.RUnlock()
+	if base == "" {
+		return defaultGithubAPIBase
+	}
+	return base
+}
+
+func buildEmbeddedChangelog() []ReleaseEntry {
+	out := make([]ReleaseEntry, len(embeddedChangelog))
+	for i, r := range embeddedChangelog {
+		r.IsCurrent = r.Version == AppVersion
+		out[i] = r
+	}
+	return out
+}
+
+// GetChangelog fetches the latest releases from GitHub with a 10-minute memory cache
+// and falls back to the embedded release history when offline or rate-limited.
+func (s *WarpLinkService) GetChangelog() ChangelogResponse {
+	s.mu.RLock()
+	if len(s.changelogCache) > 0 && time.Since(s.changelogCacheAt) < changelogCacheTTL {
+		cached := make([]ReleaseEntry, len(s.changelogCache))
+		copy(cached, s.changelogCache)
+		src := s.changelogSource
+		s.mu.RUnlock()
+		for i := range cached {
+			cached[i].IsCurrent = cached[i].Version == AppVersion
+		}
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         src,
+			Releases:       cached,
+		}
+	}
+	s.mu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
+	defer cancel()
+
+	url := fmt.Sprintf("%s/repos/%s/releases?per_page=15", s.getGithubAPIBase(), githubUpdateRepo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         "embedded",
+			Releases:       buildEmbeddedChangelog(),
+			Error:          err.Error(),
+		}
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "WarpLink/"+AppVersion)
+
+	cli := &http.Client{Timeout: 8 * time.Second}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         "embedded",
+			Releases:       buildEmbeddedChangelog(),
+			Error:          fmt.Sprintf("оффлайн-режим: %v", err),
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         "embedded",
+			Releases:       buildEmbeddedChangelog(),
+			Error:          fmt.Sprintf("GitHub API вернул HTTP %d", resp.StatusCode),
+		}
+	}
+
+	var raw []struct {
+		TagName     string `json:"tag_name"`
+		Name        string `json:"name"`
+		Body        string `json:"body"`
+		PublishedAt string `json:"published_at"`
+		HTMLURL     string `json:"html_url"`
+		Draft       bool   `json:"draft"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         "embedded",
+			Releases:       buildEmbeddedChangelog(),
+			Error:          err.Error(),
+		}
+	}
+
+	entries := make([]ReleaseEntry, 0, len(raw))
+	for _, r := range raw {
+		if r.Draft || strings.TrimSpace(r.TagName) == "" {
+			continue
+		}
+		title := strings.TrimSpace(r.Name)
+		if title == "" {
+			title = "WarpLink " + r.TagName
+		}
+		published := r.PublishedAt
+		if len(published) >= 10 {
+			published = published[:10]
+		}
+		entries = append(entries, ReleaseEntry{
+			Version:     r.TagName,
+			Title:       title,
+			Notes:       strings.TrimSpace(r.Body),
+			PublishedAt: published,
+			ReleaseURL:  r.HTMLURL,
+			IsCurrent:   r.TagName == AppVersion,
+		})
+	}
+	if len(entries) == 0 {
+		return ChangelogResponse{
+			CurrentVersion: AppVersion,
+			Source:         "embedded",
+			Releases:       buildEmbeddedChangelog(),
+		}
+	}
+
+	s.mu.Lock()
+	s.changelogCache = make([]ReleaseEntry, len(entries))
+	copy(s.changelogCache, entries)
+	s.changelogSource = "github"
+	s.changelogCacheAt = time.Now()
+	s.mu.Unlock()
+
+	return ChangelogResponse{
+		CurrentVersion: AppVersion,
+		Source:         "github",
+		Releases:       entries,
+	}
 }
 
 // CleanupOldExecutable removes leftover .old binary from a previous self-update.
@@ -46,7 +256,7 @@ func (s *WarpLinkService) CheckUpdate() (UpdateInfo, error) {
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", githubUpdateRepo), nil)
+		fmt.Sprintf("%s/repos/%s/releases/latest", s.getGithubAPIBase(), githubUpdateRepo), nil)
 	if err != nil {
 		return info, err
 	}

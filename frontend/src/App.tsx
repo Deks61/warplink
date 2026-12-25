@@ -1,51 +1,29 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
-  AuroraBackground,
-  BorderBeam,
-  ShimmerButton,
-  SpotlightCard,
-} from './components/MotionPrimitives';
-import {
-  Monitor,
-  Users,
+  ArrowUpCircle,
+  Bot,
   Download,
+  MessageSquare,
+  Minus,
+  Monitor,
+  ScrollText,
+  Send,
+  Server,
   Settings,
-  Power,
-  Copy,
-  Check,
-  Shield,
-  Gamepad2,
-  Keyboard,
-  MousePointer2,
-  VolumeX,
-  Volume2,
-  Eye,
+  Square,
+  Terminal,
+  Trash2,
+  Users,
   Wifi,
   WifiOff,
-  Server,
-  RefreshCw,
-  UserX,
-  Minus,
-  Square,
   X,
-  Play,
-  Square as StopIcon,
-  Terminal,
   Zap,
-  KeyRound,
-  AlertTriangle,
-  MessageSquare,
-  Send,
-  Bot,
-  Trash2,
-  ClipboardPaste,
 } from 'lucide-react';
-import { AppAPI, WindowControls, hasWailsRuntime, onEvent, onSetupProgress } from './api';
+import { AppAPI, hasWailsRuntime, onEvent, onSetupProgress, WindowControls } from './api';
 import type {
   AppSnapshot,
   ChatMessage,
-  GuestInfo,
   GuestPermissions,
   LogEntry,
   PermissionPreset,
@@ -54,144 +32,112 @@ import type {
   SetupProgressEvent,
   UpdateInfo,
 } from './types';
+import {
+  AuroraWebGL,
+  BorderTrail,
+  DynamicIsland,
+  GlassDock,
+  MagneticButton,
+  SlidingNumber,
+  type DockItem,
+  type IslandMode,
+} from './components/fx';
+import { ToastStack, type ToastItem } from './components/ui';
+import { ChangelogModal } from './modals/ChangelogModal';
+import { CoopView, GuestLiveRow } from './views/CoopView';
+import { MyPCsView } from './views/MyPCsView';
+import { RuntimeView } from './views/RuntimeView';
+import { SettingsView } from './views/SettingsView';
 
-type Tab = 'pcs' | 'coop' | 'runtime' | 'settings';
+type Tab = 'coop' | 'pcs' | 'runtime' | 'settings';
 
-const ROUTE_META: Record<RouteMode, { label: string; color: string; bg: string; dot: string }> = {
-  p2p_direct: { label: 'P2P Direct', color: 'text-okGlow', bg: 'bg-ok/15 border-ok/35', dot: 'bg-okGlow' },
-  udp_relay: { label: 'UDP Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/35', dot: 'bg-warn' },
-  wss_relay: { label: 'WSS Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/35', dot: 'bg-warn' },
-  connecting: { label: 'Подключение…', color: 'text-textMuted', bg: 'bg-white/[0.04] border-white/10', dot: 'bg-textMuted' },
-  offline: { label: 'Не активен', color: 'text-textMuted', bg: 'bg-white/[0.04] border-white/10', dot: 'bg-borderStrong' },
+const ROUTE_LABEL: Record<RouteMode, string> = {
+  connecting: 'Поиск...',
+  p2p_direct: 'P2P Direct',
+  udp_relay: 'UDP Relay',
+  wss_relay: 'WSS Relay',
+  offline: 'Не активен',
 };
 
-const PRESET_META: Record<PermissionPreset, { label: string; desc: string; icon: typeof Eye }> = {
-  view_only: {
-    label: 'Только просмотр',
-    desc: 'Экран + звук, без управления',
-    icon: Eye,
+const PREVIEW_SNAPSHOT: AppSnapshot = {
+  server: { connected: true, server_url: 'ws://127.0.0.1:8080/ws', ping_ms: 8 },
+  local_server: { running: true, public_ip: '26.148.178.180', is_radmin: true, share_url: 'ws://26.148.178.180:8080/ws' },
+  hosting: false,
+  host_engine: 'apollo',
+  my_hosts: [],
+  room: { active: false, room_code: '', invite_string: '', preset: 'coop_gamepad', expires_at: 0, guests: [] },
+  client: { active: false, session_id: 0, stage: 'idle', host_name: '', local_proxy_ip: '', route_mode: 'offline', rtt_ms: 0, tx_mbps: 0, rx_mbps: 0 },
+  echo_cancel: { enabled: true, active: false, available: true, real_device_name: 'Динамики (Realtek(R) Audio)' },
+  runtime: {
+    moonlight_installed: true,
+    moonlight_path: 'C:\\WarpLink\\moonlight\\Moonlight.exe',
+    apollo_installed: true,
+    apollo_path: 'C:\\Program Files\\Apollo\\sunshine.exe',
+    sunshine_installed: false,
+    sunshine_path: '',
+    active_host_engine: 'apollo',
+    active_host_path: 'C:\\Program Files\\Apollo\\sunshine.exe',
+    vigembus_installed: true,
+    sudovda_installed: true,
+    runtime_dir: 'C:\\WarpLink',
   },
-  coop_gamepad: {
-    label: 'Кооп (геймпад)',
-    desc: 'Экран + геймпад, без мыши и клавы',
-    icon: Gamepad2,
-  },
-  full_control: {
-    label: 'Полный контроль',
-    desc: 'Мышь, клавиатура, геймпад и запуск',
-    icon: Shield,
+  settings: {
+    device_id: 'preview-id',
+    device_name: 'DESKTOP-PREVIEW',
+    owner_token: 'wl-preview-token-0000',
+    server_url: 'ws://127.0.0.1:8080/ws',
+    host_base_port: 48200,
+    host_engine_mode: 'auto',
+    host_app_name: 'Desktop',
+    prefer_relay: false,
+    echo_cancel_discord: true,
+    stream: {
+      resolution: '1920x1080',
+      fps: 60,
+      bitrate_kbps: 25000,
+      video_codec: 'auto',
+      display_mode: 'borderless',
+      audio_config: 'stereo',
+      multi_controller: true,
+      performance_overlay: false,
+      absolute_mouse: false,
+      hdr: false,
+    },
   },
 };
-
-function createDemoSnapshot(): AppSnapshot {
-  return {
-    server: { connected: false, server_url: 'ws://127.0.0.1:8080/ws', ping_ms: 0 },
-    local_server: { running: false, public_ip: '127.0.0.1', is_radmin: false, share_url: '' },
-    hosting: false,
-    host_engine: '',
-    my_hosts: [],
-    room: {
-      active: false,
-      room_code: '',
-      invite_string: '',
-      preset: 'coop_gamepad',
-      expires_at: 0,
-      guests: [],
-    },
-    client: {
-      active: false,
-      session_id: 0,
-      stage: 'idle',
-      host_name: '',
-      local_proxy_ip: '',
-      route_mode: 'offline',
-      rtt_ms: 0,
-      tx_mbps: 0,
-      rx_mbps: 0,
-    },
-    echo_cancel: {
-      enabled: true,
-      active: false,
-      available: false,
-    },
-    runtime: {
-      moonlight_installed: false,
-      moonlight_path: '',
-      apollo_installed: false,
-      apollo_path: '',
-      sunshine_installed: false,
-      sunshine_path: '',
-      active_host_engine: '',
-      active_host_path: '',
-      vigembus_installed: false,
-      sudovda_installed: false,
-      runtime_dir: '',
-    },
-    settings: {
-      device_id: 'preview-local',
-      device_name: 'WarpLink-PC',
-      owner_token: 'wl-preview',
-      server_url: 'ws://127.0.0.1:8080/ws',
-      host_base_port: 48200,
-      host_engine_mode: 'auto',
-      host_app_name: 'Desktop',
-      prefer_relay: false,
-      echo_cancel_discord: true,
-      stream: {
-        resolution: '1920x1080',
-        fps: 60,
-        bitrate_kbps: 25000,
-        video_codec: 'auto',
-        display_mode: 'borderless',
-        audio_config: 'stereo',
-        multi_controller: true,
-        performance_overlay: false,
-        absolute_mouse: false,
-        hdr: false,
-      },
-    },
-  };
-}
 
 export default function App() {
+  const [snap, setSnap] = useState<AppSnapshot | null>(hasWailsRuntime() ? null : PREVIEW_SNAPSHOT);
+  const [draft, setDraft] = useState<SettingsDTO | null>(hasWailsRuntime() ? null : PREVIEW_SNAPSHOT.settings);
   const [tab, setTab] = useState<Tab>('coop');
-  const [snap, setSnap] = useState<AppSnapshot>(createDemoSnapshot);
-  const [draftSettings, setDraftSettings] = useState<SettingsDTO | null>(null);
-  const [joinCode, setJoinCode] = useState('');
-  const [roomPreset, setRoomPreset] = useState<PermissionPreset>('coop_gamepad');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [joinInput, setJoinInput] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState<PermissionPreset>('coop_gamepad');
   const [progress, setProgress] = useState<SetupProgressEvent | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showLogs, setShowLogs] = useState(false);
-  const [showChat, setShowChat] = useState(false);
-  const [chatMsgs, setChatMsgs] = useState<ChatMessage[]>([]);
+
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [unreadChat, setUnreadChat] = useState(0);
-  const showChatRef = useRef(false);
-  const chatBottomRef = useRef<HTMLDivElement | null>(null);
-  const [pingTest, setPingTest] = useState<string | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [hasNewVersionBadge, setHasNewVersionBadge] = useState(false);
 
-  useEffect(() => {
-    showChatRef.current = showChat;
-    if (showChat) {
-      setUnreadChat(0);
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [showChat, chatMsgs.length]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
 
-  const notify = useCallback((kind: 'ok' | 'err', text: string) => {
-    setToast({ kind, text });
-    window.setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 4000);
-  }, []);
-
-  const copyText = useCallback((key: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
-  }, []);
+  const notify = (text: string, kind: 'info' | 'ok' | 'err' = 'info') => {
+    const id = ++toastSeq.current;
+    setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, kind === 'err' ? 5500 : 3800);
+  };
 
   useEffect(() => {
     if (!hasWailsRuntime()) return;
@@ -199,1621 +145,738 @@ export default function App() {
     AppAPI.getSnapshot()
       .then((s) => {
         setSnap(s);
-        setDraftSettings(s.settings);
+        setDraft(s.settings);
+        setSelectedPreset(s.room.preset || 'coop_gamepad');
       })
-      .catch((e) => notify('err', String(e)));
-
-    AppAPI.checkUpdate()
-      .then((u) => setUpdateInfo(u))
-      .catch(() => {});
+      .catch((e) => notify(`Ошибка загрузки состояния: ${e}`, 'err'));
 
     AppAPI.getChatMessages()
-      .then((list) => {
-        if (Array.isArray(list)) setChatMsgs(list);
+      .then((msgs) => setChatMessages(Array.isArray(msgs) ? msgs : []))
+      .catch(() => {});
+
+    AppAPI.checkUpdate()
+      .then((info) => {
+        setUpdateInfo(info);
+        try {
+          const seen = window.localStorage.getItem('warplink_last_seen_version');
+          if (info.current_version && seen !== info.current_version) {
+            setHasNewVersionBadge(true);
+          }
+        } catch {
+          /* ignore */
+        }
       })
       .catch(() => {});
 
-    const offSnap = onEvent<AppSnapshot>('app:snapshot', (s) => {
-      if (!s) return;
-      setSnap(s);
-      setDraftSettings((prev) => prev ?? s.settings);
-    });
-    const offProg = onSetupProgress((ev) => {
-      setProgress(ev);
-      if (ev.percent >= 100) {
-        window.setTimeout(() => setProgress(null), 2000);
-      }
-    });
-    const offLog = onEvent<LogEntry>('app:log', (entry) => {
-      if (!entry) return;
-      setLogs((prev) => [entry, ...prev].slice(0, 60));
-    });
-    const offChat = onEvent<ChatMessage>('app:chat', (msg) => {
-      if (!msg || !msg.text) return;
-      setChatMsgs((prev) => {
-        if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg].slice(-200);
-      });
-      if (!showChatRef.current) {
-        setUnreadChat((n) => n + 1);
-      }
-    });
-    const offChatClear = onEvent<boolean>('app:chat_clear', () => {
-      setChatMsgs([]);
+    const offs = [
+      onEvent<AppSnapshot>('app:snapshot', (s) => {
+        if (!s) return;
+        setSnap(s);
+        setDraft((cur) => cur ?? s.settings);
+      }),
+      onSetupProgress((ev) => {
+        if (!ev) return;
+        setProgress(ev.percent >= 100 ? null : ev);
+      }),
+      onEvent<LogEntry>('app:log', (entry) => {
+        if (!entry) return;
+        setLogs((prev) => [...prev.slice(-149), entry]);
+      }),
+      onEvent<ChatMessage>('app:chat', (msg) => {
+        if (!msg) return;
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev.slice(-199), msg];
+        });
+        setUnreadChat((u) => u + 1);
+      }),
+      onEvent<boolean>('app:chat_clear', () => {
+        setChatMessages([]);
+        setUnreadChat(0);
+      }),
+    ];
+
+    return () => offs.forEach((off) => off());
+  }, []);
+
+  useEffect(() => {
+    if (chatOpen) {
       setUnreadChat(0);
-    });
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatOpen, chatMessages.length]);
 
-    return () => {
-      offSnap();
-      offProg();
-      offLog();
-      offChat();
-      offChatClear();
+  const dockItems: DockItem<Tab>[] = useMemo(
+    () => [
+      { id: 'coop', label: 'Кооп', icon: Users, badge: snap?.room.guests.length || undefined },
+      { id: 'pcs', label: 'Мои ПК', icon: Monitor },
+      { id: 'runtime', label: 'Рантайм', icon: Download },
+      { id: 'settings', label: 'Опции', icon: Settings },
+    ],
+    [snap?.room.guests.length]
+  );
+
+  const islandProps = useMemo<{
+    mode: IslandMode;
+    online: boolean;
+    label: string;
+    pingMs: number;
+    invite?: string;
+    guestsCount?: number;
+    routeLabel?: string;
+  }>(() => {
+    if (!snap) {
+      return { mode: 'idle', online: false, label: 'Загрузка...', pingMs: 0 };
+    }
+    if (snap.client.active) {
+      return {
+        mode: 'streaming',
+        online: true,
+        label: snap.client.host_name || 'Стрим',
+        pingMs: snap.client.rtt_ms,
+        routeLabel: ROUTE_LABEL[snap.client.route_mode],
+      };
+    }
+    if (snap.room.active) {
+      return {
+        mode: 'hosting',
+        online: true,
+        label: snap.room.room_code,
+        pingMs: snap.server.ping_ms,
+        invite: snap.room.invite_string || snap.room.room_code,
+        guestsCount: snap.room.guests.length,
+      };
+    }
+    if (updateInfo?.available) {
+      return {
+        mode: 'update',
+        online: true,
+        label: `Доступен ${updateInfo.latest_version} — обновить`,
+        pingMs: snap.server.ping_ms,
+      };
+    }
+    if (snap.local_server.running) {
+      return {
+        mode: 'idle',
+        online: true,
+        label: `${snap.local_server.is_radmin ? 'Radmin' : 'LAN'} ${snap.local_server.public_ip}`,
+        pingMs: snap.server.ping_ms,
+      };
+    }
+    return {
+      mode: 'idle',
+      online: snap.server.connected,
+      label: snap.server.connected ? 'Сервер на связи' : 'Оффлайн',
+      pingMs: snap.server.ping_ms,
     };
-  }, [notify]);
+  }, [snap, updateInfo]);
 
-  const runAction = async (key: string, fn: () => Promise<unknown>, okMsg?: string) => {
+  const runAction = async (key: string, fn: () => Promise<void>, okMsg?: string) => {
     setBusy(key);
     try {
       await fn();
-      if (okMsg) notify('ok', okMsg);
+      if (okMsg) notify(okMsg, 'ok');
     } catch (e) {
-      notify('err', e instanceof Error ? e.message : String(e));
+      notify(String(e), 'err');
     } finally {
       setBusy(null);
     }
   };
 
-  const formatCodeInput = (val: string) => {
-    if (val.includes('#') || val.includes('.') || val.includes(':')) {
-      return val.trim();
+  const copyText = (text: string, label: string) => {
+    navigator.clipboard?.writeText(text).then(
+      () => notify(`${label} скопирован`, 'ok'),
+      () => notify('Не удалось скопировать', 'err')
+    );
+  };
+
+  const handleOpenChangelog = () => {
+    setChangelogOpen(true);
+    setHasNewVersionBadge(false);
+    try {
+      window.localStorage.setItem(
+        'warplink_last_seen_version',
+        updateInfo?.current_version || 'v0.4.0'
+      );
+    } catch {
+      /* ignore */
     }
-    const digits = val.replace(/\D/g, '').slice(0, 6);
-    if (digits.length > 3) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
-    return digits;
   };
 
-  const isValidJoinInput = (val: string) => {
-    const trimmed = val.trim();
-    const codePart = trimmed.includes('#') ? trimmed.split('#').slice(1).join('#') : trimmed;
-    return codePart.replace(/\D/g, '').length === 6;
+  const handleApplyUpdate = async () => {
+    setUpdating(true);
+    try {
+      await AppAPI.applyUpdate();
+    } catch (e) {
+      notify(`Ошибка обновления: ${e}`, 'err');
+      setUpdating(false);
+    }
   };
 
-  const activeRoute: RouteMode = snap.client.active
-    ? snap.client.route_mode
-    : snap.room.guests.length > 0
-      ? snap.room.guests[0].route_mode
-      : 'offline';
-  const activeRTT = snap.client.active
-    ? snap.client.rtt_ms
-    : snap.room.guests.length > 0
-      ? snap.room.guests[0].rtt_ms
-      : 0;
-  const activeMbps = snap.client.active
-    ? snap.client.rx_mbps
-    : snap.room.guests.length > 0
-      ? snap.room.guests[0].tx_mbps
-      : 0;
-  const routeBadge = ROUTE_META[activeRoute] ?? ROUTE_META.offline;
+  const handleSendChat = async () => {
+    const txt = chatInput.trim();
+    if (!txt) return;
+    setChatInput('');
+    try {
+      await AppAPI.sendChatMessage(txt);
+    } catch (e) {
+      notify(`Чат: ${e}`, 'err');
+    }
+  };
 
-  const settings = draftSettings ?? snap.settings;
+  const handleToggleHosting = () => {
+    if (!snap) return;
+    void runAction(
+      'host',
+      () => (snap.hosting ? AppAPI.stopHosting() : AppAPI.startHosting()),
+      snap.hosting ? 'Хостинг выключен' : 'Хостинг запущен'
+    );
+  };
 
-  const navItems: { id: Tab; icon: typeof Monitor; label: string }[] = [
-    { id: 'coop', icon: Users, label: 'Кооп' },
-    { id: 'pcs', icon: Monitor, label: 'Мои ПК' },
-    { id: 'runtime', icon: Download, label: 'Рантайм' },
-    { id: 'settings', icon: Settings, label: 'Опции' },
-  ];
+  const currentVersion = updateInfo?.current_version || 'v0.4.0';
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="flex flex-col h-screen bg-canvas text-textMain border border-white/[0.06] overflow-hidden">
-      {/* Custom Frameless Titlebar */}
-      <header className="h-10 bg-rail/95 backdrop-blur-md flex items-center justify-between pl-3 pr-1 border-b border-white/[0.06] wails-drag shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-5 h-5 rounded-md bg-gradient-to-br from-brand to-[#828fff] flex items-center justify-center shadow-glowBrand">
-            <Zap className="w-3.5 h-3.5 text-white" />
-          </div>
-          <span className="text-[13px] font-semibold tracking-tight text-textMain">WarpLink</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] text-textMuted font-mono tabular-nums">
-            {updateInfo?.current_version || 'v0.3.2'}
-          </span>
-        </div>
+      <div className="relative h-screen w-screen bg-void text-ink flex flex-col overflow-hidden select-none">
+        <AuroraWebGL
+          paused={Boolean(snap?.client.active && snap.client.stage === 'streaming')}
+          intensity={snap?.room.active ? 'hosting' : snap?.client.active ? 'streaming' : 'idle'}
+        />
 
-        <div className="flex items-center gap-1 wails-no-drag">
-          {updateInfo?.available ? (
-            <button
-              disabled={busy === 'update'}
-              onClick={() => runAction('update', () => AppAPI.applyUpdate())}
-              className="mr-1 px-2.5 h-6 rounded-md bg-ok hover:bg-ok/90 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 shadow-glowOk transition-all"
-              title={`Обновить до ${updateInfo.latest_version}`}
-            >
-              <Download className="w-3 h-3" />
-              {busy === 'update' ? 'Обновляем…' : `Обновить до ${updateInfo.latest_version}`}
-            </button>
-          ) : (
-            <button
-              disabled={busy === 'check-upd'}
-              onClick={() =>
-                runAction('check-upd', async () => {
-                  const u = await AppAPI.checkUpdate();
-                  setUpdateInfo(u);
-                  if (u.available) {
-                    notify('ok', `Доступна новая версия ${u.latest_version}!`);
-                  } else {
-                    notify('ok', `Установлена последняя версия (${u.current_version})`);
-                  }
-                })
-              }
-              title="Проверить обновления"
-              className="px-2.5 h-7 flex items-center gap-1.5 rounded-md text-[11px] text-textMuted hover:bg-white/[0.06] hover:text-textMain border border-transparent hover:border-white/[0.07] transition-all"
-            >
-              <RefreshCw className={`w-3 h-3 ${busy === 'check-upd' ? 'animate-spin' : ''}`} />
-              <span>Обновить</span>
-            </button>
-          )}
-          <button
-            onClick={() => setShowChat((v) => !v)}
-            title="Чат комнаты (реалтайм с другом и ИИ)"
-            className={`relative px-2.5 h-7 flex items-center gap-1.5 rounded-md text-[11px] border transition-all ${
-              showChat
-                ? 'bg-brand/20 text-brand border-brand/40 shadow-glowBrand'
-                : 'text-textMuted border-transparent hover:bg-white/[0.06] hover:text-textMain hover:border-white/[0.07]'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Чат</span>
-            {unreadChat > 0 && (
-              <span className="min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                {unreadChat > 99 ? '99+' : unreadChat}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setShowLogs((v) => !v)}
-            title="Журнал событий"
-            className={`w-7 h-7 flex items-center justify-center rounded-md border transition-all ${
-              showLogs
-                ? 'bg-brand/20 text-brand border-brand/40'
-                : 'text-textMuted border-transparent hover:bg-white/[0.06] hover:text-textMain'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-          </button>
-
-          <div className="w-px h-4 bg-white/[0.08] mx-1" />
-
-          <button
-            onClick={WindowControls.minimize}
-            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-white/[0.07] hover:text-textMain rounded-md transition-colors"
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={WindowControls.toggleMaximize}
-            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-white/[0.07] hover:text-textMain rounded-md transition-colors"
-          >
-            <Square className="w-3 h-3" />
-          </button>
-          <button
-            onClick={WindowControls.close}
-            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-danger hover:text-white rounded-md transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </header>
-
-      {/* Main Layout */}
-      <div className="flex flex-1 min-h-0">
-        {/* Left Navigation Rail */}
-        <aside className="w-[70px] bg-rail border-r border-white/[0.06] flex flex-col items-center py-3 gap-1.5 shrink-0">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <motion.button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                title={item.label}
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.94 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                className={`group relative w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
-                  active ? 'text-textMain' : 'text-textMuted hover:text-textSub'
-                }`}
-              >
-                {active && (
-                  <>
-                    <motion.div
-                      layoutId="nav-active-pill"
-                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                      className="absolute inset-0 rounded-xl bg-brand/15 border border-brand/35 shadow-glowBrand"
-                    />
-                    <motion.span
-                      layoutId="nav-active-bar"
-                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                      className="absolute -left-[7px] top-1/2 -translate-y-1/2 w-[3px] h-6 bg-brand rounded-r-full shadow-glowBrand"
-                    />
-                  </>
-                )}
-                <Icon className={`relative z-10 w-[18px] h-[18px] ${active ? 'text-[#828fff]' : ''}`} />
-                <span className="relative z-10 text-[10px] font-medium leading-none tracking-tight">
-                  {item.label}
-                </span>
-              </motion.button>
-            );
-          })}
-
-          <div className="flex-1" />
-
-          {/* Quick Host Toggle */}
-          <motion.button
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.92 }}
-            transition={{ type: 'spring', stiffness: 500, damping: 28 }}
-            onClick={() =>
-              runAction(
-                'toggle-host',
-                () => (snap.hosting ? AppAPI.stopHosting() : AppAPI.startHosting()),
-                snap.hosting ? 'Хостинг остановлен' : 'Хостинг запущен'
-              )
-            }
-            disabled={busy === 'toggle-host'}
-            title={snap.hosting ? 'Остановить хостинг' : 'Запустить хостинг'}
-            className={`relative w-11 h-11 rounded-xl flex items-center justify-center border transition-colors ${
-              snap.hosting
-                ? 'bg-ok/15 border-ok/45 text-okGlow shadow-glowOk hover:bg-ok/25'
-                : 'bg-panel border-white/[0.07] text-textMuted hover:text-textMain hover:border-brand/50'
-            }`}
-          >
-            <Power className="w-[18px] h-[18px]" />
-          </motion.button>
-        </aside>
-
-        {/* Content Pane */}
-        <main className="flex-1 overflow-y-auto p-6 relative ambient-bg">
-          <AuroraBackground />
-          <div className="relative z-10 space-y-5">
-          {/* Global Live Connected Guests Bar (Parsec-style) */}
-          <AnimatePresence>
-          {snap.room.guests.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: -10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
-              className="relative overflow-hidden rounded-xl p-4 space-y-3 bg-gradient-to-br from-ok/[0.09] via-[#10141a] to-[#0e1015] border border-ok/35 shadow-glowOk"
-            >
-              <BorderBeam colorFrom="#34d399" colorTo="#5e6ad2" duration={5} />
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-okGlow flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-okGlow animate-pulse" />
-                  В эфире ({snap.room.guests.length}) — права меняются мгновенно
-                </div>
-                <button
-                  onClick={() =>
-                    runAction('echo-toggle', () =>
-                      AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord)
-                    )
-                  }
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all ${
-                    snap.echo_cancel?.active
-                      ? 'bg-ok/15 border-ok/40 text-okGlow'
-                      : 'bg-panel border-white/[0.08] text-textMuted hover:text-textMain'
-                  }`}
-                  title="Подавление эха Discord (как в Parsec)"
-                >
-                  {snap.echo_cancel?.active ? (
-                    <VolumeX className="w-3.5 h-3.5" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5" />
-                  )}
-                  {snap.echo_cancel?.active ? 'Discord заглушён' : 'Эхо-подавление выкл.'}
-                </button>
-              </div>
-              <div className="space-y-2">
-                {snap.room.guests.map((g) => (
-                  <GuestLiveRow
-                    key={`top-${g.session_id}`}
-                    guest={g}
-                    busy={busy}
-                    onToggle={(perms) =>
-                      runAction(`perm-${g.session_id}`, () =>
-                        AppAPI.updateGuestPermissions(g.session_id, perms)
-                      )
-                    }
-                    onKick={() =>
-                      runAction(`kick-${g.session_id}`, () => AppAPI.kickGuest(g.session_id))
-                    }
-                  />
-                ))}
-              </div>
-            </motion.div>
-          )}
-          </AnimatePresence>
-
-          {/* Active Client Session Banner */}
-          <AnimatePresence>
-          {snap.client.active && (
-            <motion.div
-              initial={{ opacity: 0, y: -10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
-              className="relative overflow-hidden rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-brand/[0.12] via-[#11131b] to-[#0e1015] border border-brand/40 shadow-glowBrand"
-            >
-              <BorderBeam colorFrom="#828fff" colorTo="#a855f7" duration={5} />
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-lg bg-brand/20 border border-brand/30 flex items-center justify-center shrink-0">
-                  <Monitor className="w-5 h-5 text-[#828fff]" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold flex items-center gap-2">
-                    <span className="truncate">{snap.client.host_name || 'Удалённый ПК'}</span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1.5 shrink-0 ${routeBadge.bg} ${routeBadge.color}`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full ${routeBadge.dot}`} />
-                      {routeBadge.label}
-                    </span>
-                  </div>
-                  <div className="text-xs text-textMuted font-mono tabular-nums mt-0.5 truncate">
-                    {snap.client.stage === 'connecting_tunnel' && 'Поднимаем AmneziaWG туннель…'}
-                    {snap.client.stage === 'pairing' && 'Авто-спаривание Moonlight (Zero-Touch)…'}
-                    {snap.client.stage === 'streaming' &&
-                      `Стрим активен • ${snap.client.local_proxy_ip} • RTT ${snap.client.rtt_ms.toFixed(1)} мс`}
-                    {snap.client.stage === 'error' && (
-                      <span className="text-danger">{snap.client.error}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => runAction('disconnect', () => AppAPI.disconnectClient())}
-                className="shrink-0 px-3.5 py-2 rounded-lg bg-danger/15 border border-danger/35 text-danger hover:bg-danger hover:text-white text-xs font-semibold transition-all"
-              >
-                Отключиться
-              </button>
-            </motion.div>
-          )}
-          </AnimatePresence>
-
-          {/* Setup Progress Bar */}
-          {progress && (
-            <div className="surface-card rounded-xl p-4 space-y-2 border-brand/40">
-              <div className="flex justify-between text-xs">
-                <span className="font-semibold text-textMain capitalize">{progress.component}</span>
-                <span className="font-mono text-[#828fff] tabular-nums">{progress.percent}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-rail overflow-hidden border border-white/[0.05]">
-                <div
-                  className="h-full bg-gradient-to-r from-brand to-[#828fff] transition-all duration-200"
-                  style={{ width: `${progress.percent}%` }}
-                />
-              </div>
-              <div className="text-[11px] text-textMuted">{progress.message}</div>
+        {/* Titlebar with Dynamic Island */}
+        <header className="wails-drag relative z-20 h-12 shrink-0 px-3 border-b border-hairline/90 bg-surface/70 backdrop-blur-xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-crimson to-indigo flex items-center justify-center shadow-glowCrimson shrink-0">
+              <Zap className="w-4 h-4 text-white fill-white/25" />
             </div>
-          )}
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold tracking-tight text-ink">WarpLink</span>
+              <button
+                type="button"
+                onClick={handleOpenChangelog}
+                title="Открыть список изменений"
+                className="wails-no-drag relative px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-white/[0.06] hover:bg-white/[0.12] border border-hairline hover:border-hairlineStrong text-body hover:text-ink transition-colors flex items-center gap-1"
+              >
+                <ScrollText className="w-2.5 h-2.5 text-emerald" />
+                {currentVersion}
+                {hasNewVersionBadge && (
+                  <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-emerald animate-pulse" />
+                )}
+              </button>
+            </div>
+          </div>
 
-          {/* TAB CONTENT WITH FLUID TRANSITIONS */}
-          <AnimatePresence mode="wait">
-          <motion.div
-            key={tab}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-          >
-          {/* TAB: COOP / SHARE */}
-          {tab === 'coop' && (
-            <div className="space-y-5 max-w-4xl">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-2xl font-semibold tracking-tight text-textMain">Кооп и шеринг экрана</h1>
-                  <p className="text-xs text-textMuted mt-1">
-                    P2P-туннель поверх Radmin VPN без VPS и проброса портов
-                  </p>
-                </div>
-                <button
-                  disabled={busy === 'local-srv'}
-                  onClick={() =>
-                    runAction(
-                      'local-srv',
-                      () =>
-                        snap.local_server?.running
-                          ? AppAPI.stopLocalServer()
-                          : AppAPI.startLocalServer(),
-                      snap.local_server?.running
-                        ? 'Встроенный сервер остановлен'
-                        : 'Встроенный сервер запущен'
-                    )
-                  }
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border transition-all shrink-0 ${
-                    snap.local_server?.running
-                      ? 'bg-ok/15 border-ok/40 text-okGlow shadow-glowOk hover:bg-ok/25'
-                      : 'surface-card text-textSub hover:border-brand/50 hover:text-textMain'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      snap.local_server?.running ? 'bg-okGlow animate-pulse' : 'bg-textMuted'
-                    }`}
-                  />
-                  <span className="font-mono tabular-nums">
-                    {snap.local_server?.running
-                      ? `${snap.local_server.is_radmin ? 'Radmin' : 'LAN'} ${snap.local_server.public_ip}`
-                      : `Сервер (${snap.local_server?.is_radmin ? snap.local_server.public_ip : 'Radmin / LAN'})`}
-                  </span>
-                </button>
-              </div>
+          <div className="hidden sm:flex flex-1 justify-center min-w-0">
+            <DynamicIsland
+              {...islandProps}
+              onCopyInvite={() => copyText(islandProps.invite || '', 'Инвайт')}
+              onDisconnect={() => void runAction('disc', () => AppAPI.disconnectClient(), 'Отключено')}
+              onUpdate={() => void handleApplyUpdate()}
+            />
+          </div>
 
-              {/* Join Friend's Room */}
-              <SpotlightCard className="rounded-2xl p-5">
-              <div className="space-y-3.5">
-                <div>
-                  <div className="text-sm font-semibold tracking-tight">Подключиться к другу</div>
-                  <div className="text-xs text-textMuted mt-0.5">
-                    Вставь инвайт вида <span className="font-mono text-textSub">26.x.x.x#749-281</span> или 6 цифр
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(formatCodeInput(e.target.value))}
-                    placeholder="26.142.15.88#749-281"
-                    className="flex-1 input-field rounded-xl px-4 py-3 font-mono text-base tracking-wide text-center text-textMain placeholder:text-textMuted/35 tabular-nums"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && isValidJoinInput(joinCode)) {
-                        runAction('join', () => AppAPI.joinRoom(joinCode));
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const txt = await navigator.clipboard.readText();
-                        if (txt) setJoinCode(formatCodeInput(txt));
-                      } catch {
-                        notify('err', 'Не удалось прочитать буфер обмена');
-                      }
-                    }}
-                    title="Вставить из буфера"
-                    className="px-3.5 rounded-xl bg-elevated border border-white/[0.08] hover:border-brand/50 text-textSub hover:text-textMain flex items-center gap-1.5 text-xs font-medium transition-all"
-                  >
-                    <ClipboardPaste className="w-4 h-4" />
-                    <span className="hidden sm:inline">Вставить</span>
-                  </button>
-                  <ShimmerButton
-                    variant="brand"
-                    disabled={busy === 'join' || !isValidJoinInput(joinCode)}
-                    onClick={() => runAction('join', () => AppAPI.joinRoom(joinCode))}
-                    className="px-7 rounded-xl text-sm"
-                  >
-                    Войти
-                  </ShimmerButton>
-                </div>
-              </div>
-              </SpotlightCard>
+          <div className="wails-no-drag flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenChangelog}
+              title="Список изменений"
+              className="px-2.5 h-7 rounded-lg text-[11px] font-medium text-mute hover:text-ink hover:bg-white/[0.06] border border-transparent hover:border-hairline flex items-center gap-1.5 transition-colors"
+            >
+              <ScrollText className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Изменения</span>
+            </button>
 
-              {/* Host Invite Room */}
-              <SpotlightCard spotlightColor="rgba(52, 211, 153, 0.11)" className="rounded-2xl p-5">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold tracking-tight">Пригласить друга на этот ПК</div>
-                    <div className="text-xs text-textMuted mt-0.5">
-                      Права можно переключать прямо во время стрима
-                    </div>
-                  </div>
-                  {snap.room.active && (
-                    <button
-                      onClick={() => runAction('close-room', () => AppAPI.closeRoom(), 'Комната закрыта')}
-                      className="text-xs text-danger/90 hover:text-danger hover:underline transition-colors"
-                    >
-                      Закрыть комнату
-                    </button>
-                  )}
-                </div>
+            {updateInfo?.available && (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => void handleApplyUpdate()}
+                className="px-2.5 h-7 rounded-lg text-[11px] font-semibold bg-emerald/15 border border-emerald/40 text-emerald hover:bg-emerald/25 flex items-center gap-1.5 transition-colors"
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                {updating ? '...' : updateInfo.latest_version}
+              </button>
+            )}
 
-                {/* Preset selector */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  {(Object.keys(PRESET_META) as PermissionPreset[]).map((key) => {
-                    const meta = PRESET_META[key];
-                    const Icon = meta.icon;
-                    const active = roomPreset === key;
-                    return (
-                      <motion.button
-                        key={key}
-                        whileHover={{ y: -2 }}
-                        whileTap={{ scale: 0.97 }}
-                        transition={{ type: 'spring', stiffness: 520, damping: 30 }}
-                        onClick={() => {
-                          setRoomPreset(key);
-                          if (snap.room.active) {
-                            runAction(
-                              'room-preset',
-                              () => AppAPI.setRoomPreset(key),
-                              `Пресет для новых гостей: ${meta.label}`
-                            );
-                          }
-                        }}
-                        className={`text-left p-3.5 rounded-xl border transition-colors ${
-                          active
-                            ? 'bg-brand/[0.13] border-brand/55 text-textMain shadow-glowBrand'
-                            : 'bg-[#0d0e12] border-white/[0.06] text-textSub hover:border-white/15 hover:bg-elevated'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 text-xs font-semibold">
-                          <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center border ${
-                              active
-                                ? 'bg-brand/25 border-brand/40 text-[#9aa5ff]'
-                                : 'bg-white/[0.03] border-white/[0.07] text-textMuted'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </div>
-                          {meta.label}
-                        </div>
-                        <div className="text-[11px] text-textMuted mt-2 leading-snug">{meta.desc}</div>
-                      </motion.button>
-                    );
-                  })}
-                </div>
+            <button
+              type="button"
+              onClick={() => setChatOpen((v) => !v)}
+              title="Чат комнаты"
+              className={`relative px-2.5 h-7 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border transition-colors ${
+                chatOpen
+                  ? 'bg-indigo/20 border-indigo/45 text-ink'
+                  : 'border-transparent text-mute hover:text-ink hover:bg-white/[0.06]'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Чат</span>
+              {unreadChat > 0 && !chatOpen && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-crimson text-[#1b0505] text-[9px] font-mono font-bold flex items-center justify-center">
+                  {unreadChat > 9 ? '9+' : unreadChat}
+                </span>
+              )}
+            </button>
 
-                {!snap.room.active ? (
-                  <ShimmerButton
-                    variant="ok"
-                    disabled={busy === 'create-room'}
-                    onClick={() =>
-                      runAction(
-                        'create-room',
-                        () => AppAPI.createRoom(roomPreset, snap.settings.host_app_name),
-                        'Код комнаты создан'
-                      )
-                    }
-                    className="w-full py-3 rounded-xl text-sm"
-                  >
-                    {busy === 'create-room' ? 'Запускаем сервер и хост…' : 'Создать код комнаты'}
-                  </ShimmerButton>
-                ) : (
+            <button
+              type="button"
+              onClick={() => setShowLogs((v) => !v)}
+              title="Журнал событий"
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                showLogs ? 'bg-white/10 text-ink' : 'text-mute hover:text-ink hover:bg-white/[0.06]'
+              }`}
+            >
+              <Terminal className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="w-px h-4 bg-hairline mx-1" />
+
+            <button
+              type="button"
+              onClick={WindowControls.minimize}
+              className="w-8 h-7 rounded-lg flex items-center justify-center text-mute hover:text-ink hover:bg-white/[0.08] transition-colors"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={WindowControls.toggleMaximize}
+              className="w-8 h-7 rounded-lg flex items-center justify-center text-mute hover:text-ink hover:bg-white/[0.08] transition-colors"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={WindowControls.close}
+              className="w-8 h-7 rounded-lg flex items-center justify-center text-mute hover:text-white hover:bg-crimson/85 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Body */}
+        <div className="relative z-10 flex-1 flex min-h-0 overflow-hidden">
+          <GlassDock
+            items={dockItems}
+            active={tab}
+            onSelect={setTab}
+            hosting={Boolean(snap?.hosting)}
+            onToggleHosting={handleToggleHosting}
+          />
+
+          <main className="flex-1 min-w-0 overflow-y-auto px-6 py-5">
+            <div className="max-w-5xl mx-auto space-y-4">
+              {/* Active client session banner */}
+              <AnimatePresence>
+                {snap?.client.active && (
                   <motion.div
-                    initial={{ opacity: 0, scale: 0.97 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ type: 'spring', stiffness: 460, damping: 30 }}
-                    className="relative overflow-hidden rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-ok/[0.11] via-[#0d1014] to-[#0a0c10] border border-ok/35"
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    className="relative hud-card rounded-xl p-4 flex items-center justify-between gap-4 overflow-hidden"
                   >
-                    <BorderBeam colorFrom="#34d399" colorTo="#5e6ad2" duration={4.5} />
-                    <div className="min-w-0 relative z-10">
-                      <div className="text-[10px] font-semibold text-okGlow/90 uppercase tracking-widest">
-                        Инвайт для друга • {PRESET_META[snap.room.preset]?.label}
+                    <BorderTrail color={snap.client.stage === 'error' ? '#ff6363' : '#3ecf8e'} duration={3.6} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <span className="text-sm font-semibold text-ink">{snap.client.host_name}</span>
+                        <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-emerald/15 text-emerald border border-emerald/35">
+                          {ROUTE_LABEL[snap.client.route_mode]}
+                        </span>
+                        {snap.client.rtt_ms > 0 && (
+                          <SlidingNumber value={Math.round(snap.client.rtt_ms)} suffix="ms" className="text-xs text-emerald" />
+                        )}
                       </div>
-                      <div className="text-2xl font-mono font-bold tracking-wider text-textMain mt-1 truncate tabular-nums">
-                        {snap.room.invite_string || snap.room.room_code}
+                      <div className={`text-xs mt-1 font-mono ${snap.client.stage === 'error' ? 'text-crimson' : 'text-mute'}`}>
+                        {snap.client.stage === 'error'
+                          ? snap.client.error
+                          : snap.client.stage === 'connecting_tunnel'
+                          ? 'Поднимаем шифрованный туннель...'
+                          : snap.client.stage === 'pairing'
+                          ? 'Автоматическое спаривание...'
+                          : `Стрим активен • ${snap.client.local_proxy_ip}`}
                       </div>
                     </div>
-                    <motion.button
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => copyText('room', snap.room.invite_string || snap.room.room_code)}
-                      className="relative z-10 shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand hover:bg-brandHover text-white text-xs font-semibold shadow-glowBrand transition-colors"
+                    <MagneticButton
+                      variant="crimson"
+                      onClick={() => void runAction('disc', () => AppAPI.disconnectClient(), 'Отключено')}
+                      className="px-4 py-2 text-xs shrink-0"
                     >
-                      {copiedKey === 'room' ? (
-                        <>
-                          <Check className="w-4 h-4" /> Скопировано
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4" /> Копировать
-                        </>
-                      )}
-                    </motion.button>
+                      Отключиться
+                    </MagneticButton>
                   </motion.div>
                 )}
+              </AnimatePresence>
 
-                {/* Echo Cancelling Toggle */}
-                <div className="bg-[#0d0e12] border border-white/[0.06] rounded-xl p-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center border shrink-0 ${
-                        snap.echo_cancel?.active
-                          ? 'bg-ok/15 border-ok/40 text-okGlow'
-                          : snap.settings.echo_cancel_discord && snap.echo_cancel?.available
-                            ? 'bg-brand/15 border-brand/35 text-[#9aa5ff]'
-                            : 'bg-panel border-white/[0.07] text-textMuted'
-                      }`}
-                    >
-                      {snap.echo_cancel?.active || snap.settings.echo_cancel_discord ? (
-                        <VolumeX className="w-4 h-4" />
-                      ) : (
-                        <Volume2 className="w-4 h-4" />
-                      )}
+              {/* Global live guests bar when outside Coop tab */}
+              <AnimatePresence>
+                {snap && tab !== 'coop' && snap.room.guests.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="hud-card rounded-xl p-3 space-y-2 border-crimson/35"
+                  >
+                    <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-crimson">
+                      В эфире • {snap.room.guests.length} гост.
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-textMain">
-                        Не передавать Discord другу (Echo Cancelling)
-                      </div>
-                      <div className="text-[11px] text-textMuted truncate mt-0.5">
-                        {snap.echo_cancel?.active
-                          ? `Активно • ${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name}`
-                          : !snap.settings.echo_cancel_discord
-                            ? 'Выключено — передаётся весь системный звук'
-                            : snap.echo_cancel?.available
-                              ? `Готово (${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name})`
-                              : snap.echo_cancel?.error || 'Не найден Steam Streaming Speakers или VB-Cable'}
-                      </div>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={snap.settings.echo_cancel_discord}
-                    disabled={busy === 'echo-toggle'}
-                    onChange={(next) =>
-                      runAction(
-                        'echo-toggle',
-                        () => AppAPI.setEchoCancelDiscord(next),
-                        next ? 'Подавление эха Discord включено' : 'Подавление эха Discord выключено'
-                      )
-                    }
-                  />
-                </div>
-
-                {/* Active Guests List */}
-                <div className="space-y-2 pt-1">
-                  <div className="text-[10px] font-semibold text-textMuted uppercase tracking-widest">
-                    Подключённые гости ({snap.room.guests.length})
-                  </div>
-                  {snap.room.guests.length === 0 ? (
-                    <div className="text-xs text-textMuted bg-[#0d0e12] border border-dashed border-white/[0.08] rounded-xl p-4 text-center">
-                      Пока никто не подключился — скинь инвайт другу
-                    </div>
-                  ) : (
-                    snap.room.guests.map((g) => (
+                    {snap.room.guests.map((g) => (
                       <GuestLiveRow
                         key={g.session_id}
                         guest={g}
+                        onUpdatePerms={(sid, perms: GuestPermissions) =>
+                          void runAction(`perm-${sid}`, () => AppAPI.updateGuestPermissions(sid, perms))
+                        }
+                        onKick={(sid) => void runAction(`kick-${sid}`, () => AppAPI.kickGuest(sid))}
+                      />
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Progress bar for installs / updates */}
+              <AnimatePresence>
+                {progress && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="hud-card rounded-xl px-4 py-3 space-y-2 border-indigo/40"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-ink font-medium">{progress.message}</span>
+                      <SlidingNumber value={Math.round(progress.percent)} suffix="%" className="text-indigo text-xs" />
+                    </div>
+                    <div className="h-1.5 rounded-full bg-void overflow-hidden">
+                      <motion.div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo to-emerald"
+                        animate={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+                        transition={{ duration: 0.25 }}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Routed Tab Views */}
+              {snap && (
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={tab}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    {tab === 'coop' && (
+                      <CoopView
+                        snap={snap}
                         busy={busy}
-                        onToggle={(perms) =>
-                          runAction(`perm-${g.session_id}`, () =>
-                            AppAPI.updateGuestPermissions(g.session_id, perms)
+                        joinInput={joinInput}
+                        setJoinInput={setJoinInput}
+                        selectedPreset={selectedPreset}
+                        setSelectedPreset={setSelectedPreset}
+                        onJoinRoom={() =>
+                          void runAction('join', () => AppAPI.joinRoom(joinInput.trim()))
+                        }
+                        onPasteInvite={() =>
+                          navigator.clipboard
+                            ?.readText()
+                            .then((t) => setJoinInput(t.trim()))
+                            .catch(() => notify('Буфер пуст или недоступен', 'err'))
+                        }
+                        onCreateRoom={() =>
+                          void runAction('room', async () => {
+                            await AppAPI.createRoom(selectedPreset, snap.settings.host_app_name || 'Desktop');
+                          }, 'Комната создана')
+                        }
+                        onCloseRoom={() => void runAction('room', () => AppAPI.closeRoom(), 'Комната закрыта')}
+                        onSetRoomPreset={(p) =>
+                          void runAction('preset', () => AppAPI.setRoomPreset(p), 'Права обновлены')
+                        }
+                        onCopyInvite={() => copyText(snap.room.invite_string || snap.room.room_code, 'Инвайт')}
+                        onStartLocalServer={() =>
+                          void runAction('local', async () => {
+                            await AppAPI.startLocalServer();
+                          }, 'Radmin-сервер запущен')
+                        }
+                        onStopLocalServer={() =>
+                          void runAction('local', () => AppAPI.stopLocalServer(), 'Radmin-сервер остановлен')
+                        }
+                        onSetEchoCancel={(en) =>
+                          void runAction('echo', () => AppAPI.setEchoCancelDiscord(en))
+                        }
+                        onUpdateGuestPerms={(sid, perms) =>
+                          void runAction(`perm-${sid}`, () => AppAPI.updateGuestPermissions(sid, perms))
+                        }
+                        onKickGuest={(sid) => void runAction(`kick-${sid}`, () => AppAPI.kickGuest(sid))}
+                      />
+                    )}
+
+                    {tab === 'pcs' && (
+                      <MyPCsView
+                        snap={snap}
+                        busy={busy}
+                        onToggleHosting={handleToggleHosting}
+                        onCopyOwnerToken={() => copyText(snap.settings.owner_token, 'Токен владельца')}
+                        onRegenerateOwnerToken={() =>
+                          void runAction(
+                            'regen',
+                            async () => {
+                              const tok = await AppAPI.regenerateOwnerToken();
+                              setDraft((cur) => (cur ? { ...cur, owner_token: tok } : cur));
+                            },
+                            'Новый токен сгенерирован'
                           )
                         }
-                        onKick={() =>
-                          runAction(`kick-${g.session_id}`, () => AppAPI.kickGuest(g.session_id))
+                        onConnectHost={(id) => void runAction(id, () => AppAPI.connectPersonalHost(id))}
+                      />
+                    )}
+
+                    {tab === 'runtime' && (
+                      <RuntimeView
+                        snap={snap}
+                        busy={busy}
+                        onRefresh={() =>
+                          void runAction('refresh', async () => {
+                            await AppAPI.refreshRuntime();
+                          })
+                        }
+                        onInstallMoonlight={() =>
+                          void runAction('moonlight', async () => {
+                            await AppAPI.installMoonlight();
+                          }, 'Moonlight установлен')
+                        }
+                        onInstallApollo={() =>
+                          void runAction('apollo', async () => {
+                            await AppAPI.installApollo();
+                          }, 'Apollo установлен')
+                        }
+                        onInstallSunshine={() =>
+                          void runAction('sunshine', async () => {
+                            await AppAPI.installSunshinePortable();
+                          }, 'Sunshine установлен')
                         }
                       />
-                    ))
-                  )}
-                </div>
-              </div>
-              </SpotlightCard>
-            </div>
-          )}
-
-          {/* TAB: MY PCs */}
-          {tab === 'pcs' && (
-            <div className="space-y-5 max-w-4xl">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold tracking-tight">Мои компьютеры</h1>
-                  <p className="text-xs text-textMuted mt-1">
-                    Подключайся к своим ПК в 1 клик поверх зашифрованного туннеля
-                  </p>
-                </div>
-                <button
-                  onClick={() => runAction('refresh-srv', () => AppAPI.reconnectServer())}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-card text-xs text-textSub hover:border-brand/50 transition-colors"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Обновить
-                </button>
-              </div>
-
-              {/* This PC Host Card */}
-              <div className="surface-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
-                      snap.hosting
-                        ? 'bg-ok/15 border-ok/40 text-okGlow shadow-glowOk'
-                        : 'bg-[#0d0e12] border-white/[0.08] text-textMuted'
-                    }`}
-                  >
-                    <Monitor className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm">{snap.settings.device_name}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-brand/15 border border-brand/30 text-[#9aa5ff] font-medium">
-                        Этот ПК
-                      </span>
-                    </div>
-                    <div className="text-xs text-textMuted mt-0.5 font-mono tabular-nums">
-                      {snap.hosting
-                        ? `Хостинг включён • ${snap.host_engine || 'host'} • порт ${snap.settings.host_base_port}`
-                        : snap.runtime.active_host_engine
-                          ? `Готов (${snap.runtime.active_host_engine}) • нажми «Включить хостинг»`
-                          : 'Хост-движок не установлен — перейди во вкладку «Рантайм»'}
-                    </div>
-                    {snap.host_error && (
-                      <div className="text-xs text-danger mt-1">{snap.host_error}</div>
                     )}
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => copyText('owner', snap.settings.owner_token)}
-                    title="Скопировать токен владельца для привязки второго ПК"
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0d0e12] border border-white/[0.08] text-xs text-textSub hover:border-brand/50 transition-colors"
-                  >
-                    {copiedKey === 'owner' ? (
-                      <Check className="w-3.5 h-3.5 text-okGlow" />
-                    ) : (
-                      <KeyRound className="w-3.5 h-3.5" />
-                    )}
-                    Код привязки
-                  </button>
-                  <button
-                    disabled={busy === 'toggle-host'}
-                    onClick={() =>
-                      runAction(
-                        'toggle-host',
-                        () => (snap.hosting ? AppAPI.stopHosting() : AppAPI.startHosting()),
-                        snap.hosting ? 'Хостинг остановлен' : 'Хостинг запущен'
-                      )
-                    }
-                    className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
-                      snap.hosting
-                        ? 'bg-elevated border border-white/[0.1] text-textSub hover:bg-danger/15 hover:text-danger hover:border-danger/40'
-                        : 'bg-brand hover:bg-brandHover text-white shadow-glowBrand'
-                    }`}
-                  >
-                    {snap.hosting ? (
-                      <>
-                        <StopIcon className="w-3.5 h-3.5" />
-                        Остановить
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5" />
-                        Включить хостинг
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Remote Personal Hosts Grid */}
-              {snap.my_hosts.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {snap.my_hosts.map((h) => (
-                    <div
-                      key={h.device_id}
-                      className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-4 hover:border-brand/45 transition-all"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="relative w-10 h-10 rounded-lg bg-[#0d0e12] border border-white/[0.07] flex items-center justify-center">
-                            <Monitor className="w-5 h-5 text-textSub" />
-                            <span
-                              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-panel ${
-                                h.host_ready ? 'bg-okGlow' : 'bg-warn'
-                              }`}
-                            />
-                          </div>
-                          <div>
-                            <div className="text-sm font-semibold">{h.device_name}</div>
-                            <div className="text-[11px] text-textMuted font-mono">
-                              {h.gpu || h.engine_name || `ID ${h.device_id.slice(0, 8)}`}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${
-                            h.host_ready
-                              ? 'bg-ok/15 border-ok/35 text-okGlow'
-                              : 'bg-warn/15 border-warn/35 text-warn'
-                          }`}
-                        >
-                          {h.host_ready ? 'Онлайн' : 'Ожидание'}
-                        </span>
-                      </div>
-
-                      <button
-                        disabled={busy === `conn-${h.device_id}`}
-                        onClick={() =>
-                          runAction(`conn-${h.device_id}`, () =>
-                            AppAPI.connectPersonalHost(h.device_id)
+                    {tab === 'settings' && draft && (
+                      <SettingsView
+                        draft={draft}
+                        setDraft={setDraft}
+                        busy={busy}
+                        onSave={() =>
+                          void runAction(
+                            'save',
+                            async () => {
+                              const saved = await AppAPI.saveSettings(draft);
+                              setDraft(saved);
+                            },
+                            'Настройки сохранены'
                           )
                         }
-                        className="w-full py-2.5 rounded-xl bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold shadow-glowBrand transition-all"
-                      >
-                        Подключиться
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-2xl p-10 text-center bg-[#0d0e12] border border-dashed border-white/[0.08]">
-                  <Monitor className="w-8 h-8 text-textMuted mx-auto mb-3 opacity-50" />
-                  <div className="text-sm font-semibold text-textSub">Других ваших ПК пока не видно</div>
-                  <p className="text-xs text-textMuted max-w-md mx-auto mt-1.5 leading-relaxed">
-                    Скопируй «Код привязки» выше и вставь его в «Опции → Токен владельца» на своём
-                    втором ПК — он появится здесь автоматически.
-                  </p>
-                </div>
+                        onTestPing={() =>
+                          void runAction('ping', async () => {
+                            const ms = await AppAPI.testServerPing(draft.server_url);
+                            notify(`Пинг сервера: ${ms} мс`, 'ok');
+                          })
+                        }
+                        onCopyToken={() => copyText(draft.owner_token, 'Токен')}
+                      />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
               )}
             </div>
-          )}
+          </main>
 
-          {/* TAB: RUNTIME */}
-          {tab === 'runtime' && (
-            <div className="space-y-5 max-w-4xl">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold tracking-tight">Рантайм и драйверы</h1>
-                  <p className="text-xs text-textMuted mt-1 font-mono">
-                    %LOCALAPPDATA%\WarpLink\runtime
-                  </p>
-                </div>
-                <button
-                  onClick={() => runAction('ref-rt', () => AppAPI.refreshRuntime())}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-card text-xs text-textSub hover:border-brand/50"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Пересканировать
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3">
-                <RuntimeRow
-                  title="Moonlight-qt Portable (клиент)"
-                  desc="Видеодекодер с нулевой задержкой и portable.dat (не мусорит в реестр Windows)."
-                  ok={snap.runtime.moonlight_installed}
-                  path={snap.runtime.moonlight_path}
-                  actionLabel={snap.runtime.moonlight_installed ? 'Обновить' : 'Скачать'}
-                  busy={busy === 'inst-ml'}
-                  onAction={() =>
-                    runAction('inst-ml', () => AppAPI.installMoonlight(), 'Moonlight установлен')
-                  }
-                />
-                <RuntimeRow
-                  title="Apollo (рекомендуемый хост)"
-                  desc="Даёт живые права по клиенту (Геймпад / Клава / Мышь) и виртуальный монитор SudoVDA."
-                  ok={snap.runtime.apollo_installed}
-                  path={snap.runtime.apollo_path}
-                  actionLabel={snap.runtime.apollo_installed ? 'Переустановить' : 'Скачать и установить'}
-                  busy={busy === 'inst-apollo'}
-                  onAction={() => runAction('inst-apollo', () => AppAPI.installApollo())}
-                />
-                <RuntimeRow
-                  title="Sunshine Portable (fallback без UAC)"
-                  desc="Работает без прав администратора, но без гранулярных прав Apollo и виртуального дисплея."
-                  ok={snap.runtime.sunshine_installed}
-                  path={snap.runtime.sunshine_path}
-                  actionLabel={snap.runtime.sunshine_installed ? 'Обновить' : 'Скачать ZIP'}
-                  busy={busy === 'inst-sunshine'}
-                  onAction={() =>
-                    runAction(
-                      'inst-sunshine',
-                      () => AppAPI.installSunshinePortable(),
-                      'Sunshine Portable установлен'
-                    )
-                  }
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <DriverPill
-                    name="ViGEmBus (геймпады)"
-                    installed={snap.runtime.vigembus_installed}
-                    hint="Ставится вместе с инсталлятором Apollo"
-                  />
-                  <DriverPill
-                    name="SudoVDA (вирт. дисплей)"
-                    installed={snap.runtime.sudovda_installed}
-                    hint="Входит в состав Apollo"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB: SETTINGS */}
-          {tab === 'settings' && (
-            <div className="space-y-5 max-w-2xl">
-              <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Настройки</h1>
-                <p className="text-xs text-textMuted mt-1">
-                  Сеть, качество стрима, управление мышью и подавление эха
-                </p>
-              </div>
-
-              <div className="surface-card rounded-2xl p-5 space-y-4">
-                <div className="text-sm font-semibold tracking-tight">Сеть и сервер сигналинга</div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Field label="Имя этого ПК">
-                    <input
-                      value={settings.device_name}
-                      onChange={(e) =>
-                        setDraftSettings({ ...settings, device_name: e.target.value })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
-                    />
-                  </Field>
-                  <Field label="Базовый порт хоста (Apollo/Sunshine)">
-                    <input
-                      type="number"
-                      value={settings.host_base_port}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          host_base_port: Number(e.target.value) || 48200,
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-textMain"
-                    />
-                  </Field>
-                </div>
-
-                <Field label="Адрес сервера сигналинга (WSS / WS)">
-                  <div className="flex gap-2">
-                    <input
-                      value={settings.server_url}
-                      onChange={(e) => setDraftSettings({ ...settings, server_url: e.target.value })}
-                      placeholder="wss://warplink.example.com/ws"
-                      className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono text-textMain"
-                    />
-                    <button
-                      onClick={async () => {
-                        setPingTest('…');
-                        try {
-                          const ms = await AppAPI.testServerPing(settings.server_url);
-                          setPingTest(`${ms} мс`);
-                        } catch (e) {
-                          setPingTest('ошибка');
-                          notify('err', String(e));
-                        }
-                      }}
-                      className="px-3.5 py-2 rounded-lg bg-elevated border border-white/[0.08] text-xs hover:border-brand/50 whitespace-nowrap tabular-nums transition-colors"
-                    >
-                      Пинг {pingTest ? `(${pingTest})` : ''}
-                    </button>
-                  </div>
-                </Field>
-
-                <Field label="Токен владельца (одинаковый на всех своих ПК)">
-                  <div className="flex gap-2">
-                    <input
-                      value={settings.owner_token}
-                      onChange={(e) => setDraftSettings({ ...settings, owner_token: e.target.value })}
-                      className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono text-textMain"
-                    />
-                    <button
-                      onClick={() => copyText('tok', settings.owner_token)}
-                      className="px-3 py-2 rounded-lg bg-elevated border border-white/[0.08] text-xs hover:border-brand/50 transition-colors"
-                    >
-                      {copiedKey === 'tok' ? (
-                        <Check className="w-3.5 h-3.5 text-okGlow" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </Field>
-
-                <div className="pt-2 border-t border-white/[0.06] space-y-3">
-                  <ToggleRow
-                    title="Подавление эха Discord (как в Parsec)"
-                    desc="Вырезает Discord/Telegram из стрима другу через виртуальный WASAPI-мост"
-                    checked={settings.echo_cancel_discord}
-                    onChange={(v) => setDraftSettings({ ...settings, echo_cancel_discord: v })}
-                  />
-                  <ToggleRow
-                    title="Принудительный релей (обход жёсткого NAT/DPI)"
-                    desc="Отключает P2P hole-punching и пускает трафик сразу через релей"
-                    checked={settings.prefer_relay}
-                    onChange={(v) => setDraftSettings({ ...settings, prefer_relay: v })}
-                  />
-                </div>
-              </div>
-
-              <div className="surface-card rounded-2xl p-5 space-y-4">
-                <div className="text-sm font-semibold tracking-tight">Качество стрима (Moonlight)</div>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                  <Field label="Разрешение">
-                    <select
-                      value={settings.stream.resolution}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, resolution: e.target.value },
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
-                    >
-                      <option value="1280x720">1280×720 (HD)</option>
-                      <option value="1920x1080">1920×1080 (FHD)</option>
-                      <option value="2560x1440">2560×1440 (2K)</option>
-                      <option value="3840x2160">3840×2160 (4K)</option>
-                    </select>
-                  </Field>
-                  <Field label="FPS">
-                    <select
-                      value={settings.stream.fps}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, fps: Number(e.target.value) },
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain tabular-nums"
-                    >
-                      <option value={30}>30 FPS</option>
-                      <option value={60}>60 FPS</option>
-                      <option value={120}>120 FPS</option>
-                      <option value={144}>144 FPS</option>
-                    </select>
-                  </Field>
-                  <Field label="Битрейт (Kbps)">
-                    <input
-                      type="number"
-                      step={1000}
-                      min={1000}
-                      max={150000}
-                      value={settings.stream.bitrate_kbps}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, bitrate_kbps: Number(e.target.value) || 25000 },
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-textMain"
-                    />
-                  </Field>
-                  <Field label="Видеокодек">
-                    <select
-                      value={settings.stream.video_codec}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, video_codec: e.target.value },
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
-                    >
-                      <option value="auto">Авто</option>
-                      <option value="H.264">H.264</option>
-                      <option value="HEVC">HEVC (H.265)</option>
-                      <option value="AV1">AV1</option>
-                    </select>
-                  </Field>
-                  <Field label="Режим окна">
-                    <select
-                      value={settings.stream.display_mode}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, display_mode: e.target.value },
-                        })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
-                    >
-                      <option value="borderless">Без рамки</option>
-                      <option value="fullscreen">Полный экран</option>
-                      <option value="windowed">В окне</option>
-                    </select>
-                  </Field>
-                  <Field label="Движок хоста">
-                    <select
-                      value={settings.host_engine_mode}
-                      onChange={(e) =>
-                        setDraftSettings({ ...settings, host_engine_mode: e.target.value })
-                      }
-                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
-                    >
-                      <option value="auto">Авто (Apollo → Sunshine)</option>
-                      <option value="apollo">Только Apollo</option>
-                      <option value="sunshine">Только Sunshine</option>
-                    </select>
-                  </Field>
-                </div>
-
-                <div className="pt-2 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <ToggleRow
-                    title="Мульти-геймпад"
-                    desc="Несколько контроллеров в коопе"
-                    checked={settings.stream.multi_controller}
-                    onChange={(v) =>
-                      setDraftSettings({
-                        ...settings,
-                        stream: { ...settings.stream, multi_controller: v },
-                      })
-                    }
-                  />
-                  <ToggleRow
-                    title="Оверлей FPS / задержки"
-                    desc="Статистика поверх видео"
-                    checked={settings.stream.performance_overlay}
-                    onChange={(v) =>
-                      setDraftSettings({
-                        ...settings,
-                        stream: { ...settings.stream, performance_overlay: v },
-                      })
-                    }
-                  />
-                  <ToggleRow
-                    title="HDR"
-                    desc="Если поддерживается монитором"
-                    checked={settings.stream.hdr}
-                    onChange={(v) =>
-                      setDraftSettings({
-                        ...settings,
-                        stream: { ...settings.stream, hdr: v },
-                      })
-                    }
-                  />
-                  <ToggleRow
-                    title="Абсолютная мышь (рабочий стол / ИИ)"
-                    desc="Точные 1:1 клики без Raw Input"
-                    checked={settings.stream.absolute_mouse}
-                    onChange={(v) =>
-                      setDraftSettings({
-                        ...settings,
-                        stream: { ...settings.stream, absolute_mouse: v },
-                      })
-                    }
-                  />
-                </div>
-              </div>
-
-              <ShimmerButton
-                variant="brand"
-                disabled={busy === 'save'}
-                onClick={() =>
-                  runAction(
-                    'save',
-                    async () => {
-                      const saved = await AppAPI.saveSettings(settings);
-                      setDraftSettings(saved);
-                    },
-                    'Настройки сохранены'
-                  )
-                }
-                className="px-6 py-2.5 rounded-xl text-sm"
-              >
-                Сохранить настройки
-              </ShimmerButton>
-            </div>
-          )}
-          </motion.div>
-          </AnimatePresence>
-
-          {/* Toast */}
+          {/* Chat Drawer */}
           <AnimatePresence>
-          {toast && (
+            {chatOpen && (
+              <motion.aside
+                initial={{ width: 0, opacity: 0 }}
+                animate={{ width: 320, opacity: 1 }}
+                exit={{ width: 0, opacity: 0 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="shrink-0 bg-surface/90 backdrop-blur-xl border-l border-hairline flex flex-col overflow-hidden"
+              >
+                <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                    <MessageSquare className="w-3.5 h-3.5 text-indigo" />
+                    Чат комнаты
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void AppAPI.clearChat()}
+                      title="Очистить чат"
+                      className="p-1.5 rounded-lg text-mute hover:text-crimson hover:bg-white/[0.06]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatOpen(false)}
+                      className="p-1.5 rounded-lg text-mute hover:text-ink hover:bg-white/[0.06]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-3 space-y-2.5 select-text">
+                  {chatMessages.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-ash">
+                      Сообщений пока нет — напиши другу или подключи ИИ.
+                    </div>
+                  ) : (
+                    chatMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded-xl px-3 py-2 border text-xs ${
+                          m.is_ai
+                            ? 'bg-indigo/10 border-indigo/35'
+                            : 'bg-card/85 border-hairline'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 mb-1">
+                          {m.is_ai && <Bot className="w-3 h-3 text-indigo" />}
+                          <span className={`font-semibold text-[11px] ${m.is_ai ? 'text-[#c7d2fe]' : 'text-emerald'}`}>
+                            {m.sender_name}
+                          </span>
+                          {m.is_ai && (
+                            <span className="text-[9px] font-mono px-1 rounded bg-indigo/25 text-[#c7d2fe]">AI</span>
+                          )}
+                        </div>
+                        <div className="text-body whitespace-pre-wrap break-words leading-relaxed">
+                          {m.text}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+
+                <div className="p-3 border-t border-hairline flex gap-2">
+                  <input
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendChat();
+                      }
+                    }}
+                    placeholder="Написать сообщение..."
+                    className="flex-1 input-field rounded-lg px-3 py-2 text-xs"
+                  />
+                  <MagneticButton
+                    variant="indigo"
+                    onClick={() => void handleSendChat()}
+                    className="px-3 py-2 rounded-lg"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </MagneticButton>
+                </div>
+              </motion.aside>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Log Drawer */}
+        <AnimatePresence>
+          {showLogs && (
             <motion.div
-              initial={{ opacity: 0, y: 14, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.95 }}
-              transition={{ type: 'spring', stiffness: 480, damping: 32 }}
-              className={`fixed bottom-12 right-5 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-md flex items-center gap-2 ${
-                toast.kind === 'ok'
-                  ? 'bg-[#101614]/95 border-ok/45 text-okGlow'
-                  : 'bg-[#191113]/95 border-danger/45 text-danger'
-              }`}
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 148, opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="relative z-20 shrink-0 border-t border-hairline bg-void/95 font-mono text-[10.5px] overflow-y-auto px-4 py-2 space-y-0.5 select-text"
             >
-              {toast.kind === 'err' && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-              {toast.text}
+              {logs.length === 0 ? (
+                <div className="text-ash py-2">Лог событий пуст.</div>
+              ) : (
+                logs.map((l, i) => (
+                  <div
+                    key={i}
+                    className={
+                      l.level === 'error'
+                        ? 'text-crimson'
+                        : l.level === 'warn'
+                        ? 'text-amber'
+                        : 'text-mute'
+                    }
+                  >
+                    <span className="text-ash mr-2">{l.ts}</span>
+                    {l.message}
+                  </div>
+                ))
+              )}
             </motion.div>
           )}
-          </AnimatePresence>
-          </div>
-        </main>
-
-        {/* Real-time Room Chat Drawer */}
-        <AnimatePresence>
-        {showChat && (
-          <motion.aside
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: 320, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="bg-rail/95 backdrop-blur-md border-l border-white/[0.06] flex flex-col shrink-0 overflow-hidden"
-          >
-            <div className="h-11 px-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2 text-xs font-semibold tracking-tight">
-                <MessageSquare className="w-4 h-4 text-[#828fff]" />
-                <span>Чат комнаты</span>
-              </div>
-              <div className="flex items-center gap-1">
-                {chatMsgs.length > 0 && (
-                  <button
-                    onClick={() => AppAPI.clearChat()}
-                    title="Очистить чат"
-                    className="w-7 h-7 flex items-center justify-center rounded-md text-textMuted hover:bg-white/[0.07] hover:text-danger transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  onClick={() => setShowChat(false)}
-                  title="Скрыть чат"
-                  className="w-7 h-7 flex items-center justify-center rounded-md text-textMuted hover:bg-white/[0.07] hover:text-textMain transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-              {chatMsgs.length === 0 ? (
-                <div className="text-center text-xs text-textMuted py-10 px-3 space-y-2">
-                  <MessageSquare className="w-6 h-6 mx-auto opacity-35" />
-                  <div className="font-medium text-textSub">Чат пока пуст</div>
-                  <div className="text-[11px] opacity-75 leading-relaxed">
-                    Пиши прямо сюда на русском — работает поверх туннеля с пингом ~7 мс (и с ИИ без скриншотов!)
-                  </div>
-                </div>
-              ) : (
-                chatMsgs.map((m) => {
-                  const isMine = m.sender_id === snap.settings.device_id && !m.is_ai;
-                  const timeStr = new Date(m.ts || Date.now()).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                  return (
-                    <motion.div
-                      key={m.id}
-                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.18, ease: 'easeOut' }}
-                      className={`rounded-xl px-3 py-2 text-xs border ${
-                        m.is_ai
-                          ? 'bg-gradient-to-br from-brand/20 to-[#11131d] border-brand/40 text-textMain'
-                          : isMine
-                            ? 'bg-elevated border-white/[0.08] text-textMain ml-4'
-                            : 'bg-panel border-white/[0.06] text-textMain mr-4'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-semibold text-[11px] flex items-center gap-1 truncate">
-                          {m.is_ai && <Bot className="w-3.5 h-3.5 text-[#828fff] shrink-0" />}
-                          <span className={m.is_ai ? 'text-[#9aa5ff]' : isMine ? 'text-okGlow' : 'text-textSub'}>
-                            {m.sender_name || 'Гость'}
-                          </span>
-                        </span>
-                        <span className="text-[10px] text-textMuted font-mono tabular-nums shrink-0">
-                          {timeStr}
-                        </span>
-                      </div>
-                      <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>
-                    </motion.div>
-                  );
-                })
-              )}
-              <div ref={chatBottomRef} />
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const txt = chatInput.trim();
-                if (!txt) return;
-                setChatInput('');
-                AppAPI.sendChatMessage(txt).catch((err) =>
-                  notify('err', err instanceof Error ? err.message : String(err))
-                );
-              }}
-              className="p-2.5 border-t border-white/[0.06] flex gap-2 shrink-0"
-            >
-              <input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Написать в чат…"
-                className="flex-1 input-field rounded-lg px-3 py-2 text-xs text-textMain placeholder:text-textMuted/50"
-              />
-              <button
-                type="submit"
-                disabled={!chatInput.trim()}
-                className="px-3 py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-35 text-white transition-colors"
-                title="Отправить (Enter)"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          </motion.aside>
-        )}
         </AnimatePresence>
-      </div>
 
-      {/* Collapsible Log Drawer */}
-      <AnimatePresence>
-      {showLogs && (
-        <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 144, opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.18, ease: 'easeOut' }}
-          className="bg-rail border-t border-white/[0.06] overflow-y-auto px-3.5 py-2 font-mono text-[11px] space-y-1 shrink-0"
-        >
-          {logs.length === 0 ? (
-            <div className="text-textMuted">Логи появятся при подключении или запуске хоста…</div>
-          ) : (
-            logs.map((l, i) => (
-              <div key={i} className="flex gap-2">
-                <span className="text-textMuted shrink-0 tabular-nums">[{l.ts}]</span>
-                <span
-                  className={
-                    l.level === 'error'
-                      ? 'text-danger'
-                      : l.level === 'warn'
-                        ? 'text-warn'
-                        : 'text-textSub'
-                  }
-                >
-                  {l.message}
+        {/* Status Bar */}
+        <footer className="relative z-20 h-7 shrink-0 px-4 border-t border-hairline bg-surface/85 backdrop-blur-xl flex items-center justify-between text-[10.5px] font-mono text-mute">
+          <div className="flex items-center gap-4 min-w-0">
+            <span className="flex items-center gap-1.5 truncate">
+              {snap?.local_server.running ? (
+                <>
+                  <Wifi className="w-3 h-3 text-emerald" />
+                  <span className="text-emerald">
+                    {snap.local_server.is_radmin ? 'Radmin' : 'LAN'} {snap.local_server.public_ip}
+                  </span>
+                </>
+              ) : snap?.server.connected ? (
+                <>
+                  <Wifi className="w-3 h-3 text-emerald" />
+                  <span className="text-emerald">VPS онлайн</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff className="w-3 h-3 text-crimson" />
+                  <span className="text-crimson">Оффлайн</span>
+                </>
+              )}
+            </span>
+
+            <span className="flex items-center gap-1.5">
+              <Server className="w-3 h-3 text-ash" />
+              {snap?.hosting ? (
+                <span className="text-crimson">Хост: {snap.host_engine || 'активен'}</span>
+              ) : (
+                <span>Хост выкл.</span>
+              )}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {snap?.client.active ? (
+              <>
+                <span className="px-1.5 py-0.5 rounded bg-emerald/15 text-emerald">
+                  {ROUTE_LABEL[snap.client.route_mode]}
                 </span>
-              </div>
-            ))
-          )}
-        </motion.div>
-      )}
-      </AnimatePresence>
-
-      {/* Bottom Live Status Bar */}
-      <footer className="h-8 bg-rail border-t border-white/[0.06] px-3.5 flex items-center justify-between text-[11px] font-mono shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            {snap.server.connected ? (
-              <Wifi className="w-3.5 h-3.5 text-okGlow" />
+                <SlidingNumber value={Math.round(snap.client.rtt_ms)} suffix="ms" className="text-body" />
+                <span>{(snap.client.rx_mbps + snap.client.tx_mbps).toFixed(1)} Mbps</span>
+              </>
             ) : (
-              <WifiOff className="w-3.5 h-3.5 text-danger" />
+              <span className="text-ash">Не активен</span>
             )}
-            <span className={snap.server.connected ? 'text-textSub tabular-nums' : 'text-danger'}>
-              {snap.local_server?.running
-                ? `${snap.local_server.is_radmin ? 'Radmin' : 'Лок. сервер'} ${snap.local_server.public_ip}`
-                : snap.server.connected
-                  ? `Сервер ${snap.server.ping_ms} мс`
-                  : 'Сервер выкл.'}
-            </span>
           </div>
+        </footer>
 
-          <span className="text-white/15">•</span>
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
 
-          <div className="flex items-center gap-1.5">
-            <Server className={`w-3.5 h-3.5 ${snap.hosting ? 'text-okGlow' : 'text-textMuted'}`} />
-            <span className={snap.hosting ? 'text-textSub' : 'text-textMuted'}>
-              {snap.hosting ? `Хост: ${snap.host_engine}` : 'Хост выкл.'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 tabular-nums">
-          <span
-            className={`px-2 py-0.5 rounded-full border text-[10px] flex items-center gap-1.5 ${routeBadge.bg} ${routeBadge.color}`}
-          >
-            <span className={`w-1.5 h-1.5 rounded-full ${routeBadge.dot}`} />
-            {routeBadge.label}
-          </span>
-          {activeRoute !== 'offline' && (
-            <span className="text-textMuted">
-              {activeRTT.toFixed(1)} мс • {activeMbps.toFixed(1)} Mbps
-            </span>
-          )}
-        </div>
-      </footer>
-    </div>
+        <ChangelogModal
+          open={changelogOpen}
+          onClose={() => setChangelogOpen(false)}
+          updateInfo={updateInfo}
+          updating={updating}
+          onApplyUpdate={() => void handleApplyUpdate()}
+        />
+      </div>
     </MotionConfig>
-  );
-}
-
-function ToggleSwitch({
-  checked,
-  onChange,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors disabled:opacity-40 ${
-        checked
-          ? 'justify-end bg-brand border-brand/80 shadow-glowBrand'
-          : 'justify-start bg-[#090a0d] border-white/15 hover:border-white/25'
-      }`}
-    >
-      <motion.span
-        layout
-        transition={{ type: 'spring', stiffness: 600, damping: 32 }}
-        className={`inline-block h-3.5 w-3.5 rounded-full shadow ${
-          checked ? 'bg-white' : 'bg-textMuted'
-        }`}
-      />
-    </button>
-  );
-}
-
-function ToggleRow({
-  title,
-  desc,
-  checked,
-  onChange,
-}: {
-  title: string;
-  desc: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0">
-        <div className="text-xs font-medium text-textMain">{title}</div>
-        <div className="text-[11px] text-textMuted leading-snug">{desc}</div>
-      </div>
-      <ToggleSwitch checked={checked} onChange={onChange} />
-    </div>
-  );
-}
-
-function RuntimeRow({
-  title,
-  desc,
-  ok,
-  path,
-  actionLabel,
-  busy,
-  onAction,
-}: {
-  title: string;
-  desc: string;
-  ok: boolean;
-  path: string;
-  actionLabel: string;
-  busy: boolean;
-  onAction: () => void;
-}) {
-  return (
-    <div className="surface-card rounded-2xl p-4 flex items-center justify-between gap-4 hover:border-white/15 transition-colors">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span
-            className={`w-2 h-2 rounded-full ${ok ? 'bg-okGlow shadow-glowOk' : 'bg-warn'}`}
-          />
-          <span className="text-sm font-semibold tracking-tight">{title}</span>
-        </div>
-        <div className="text-xs text-textMuted mt-0.5">{desc}</div>
-        {path && (
-          <div className="text-[10px] font-mono text-textMuted/65 truncate mt-1">{path}</div>
-        )}
-      </div>
-      <button
-        disabled={busy}
-        onClick={onAction}
-        className="shrink-0 px-4 py-2 rounded-xl bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold shadow-glowBrand transition-all"
-      >
-        {busy ? 'Загрузка…' : actionLabel}
-      </button>
-    </div>
-  );
-}
-
-function DriverPill({ name, installed, hint }: { name: string; installed: boolean; hint: string }) {
-  return (
-    <div className="surface-card rounded-xl p-3.5 flex items-center justify-between">
-      <div>
-        <div className="text-xs font-semibold flex items-center gap-2">
-          <span
-            className={`w-2 h-2 rounded-full ${installed ? 'bg-okGlow' : 'bg-borderStrong'}`}
-          />
-          {name}
-        </div>
-        <div className="text-[10px] text-textMuted mt-0.5">{hint}</div>
-      </div>
-      <span
-        className={`text-[10px] px-2 py-0.5 rounded-md font-mono border ${
-          installed
-            ? 'bg-ok/15 border-ok/35 text-okGlow'
-            : 'bg-white/[0.03] border-white/[0.08] text-textMuted'
-        }`}
-      >
-        {installed ? 'OK' : 'Нет'}
-      </span>
-    </div>
-  );
-}
-
-function GuestLiveRow({
-  guest,
-  busy,
-  onToggle,
-  onKick,
-}: {
-  guest: GuestInfo;
-  busy: string | null;
-  onToggle: (perms: GuestPermissions) => void;
-  onKick: () => void;
-}) {
-  const rm = ROUTE_META[guest.route_mode] ?? ROUTE_META.connecting;
-  const perms: GuestPermissions = guest.perms ?? { gamepad: true, keyboard: false, mouse: false };
-  const isBusy = busy === `perm-${guest.session_id}`;
-  const permItems: { key: keyof GuestPermissions; label: string; icon: typeof Gamepad2 }[] = [
-    { key: 'gamepad', label: 'Геймпад', icon: Gamepad2 },
-    { key: 'keyboard', label: 'Клава', icon: Keyboard },
-    { key: 'mouse', label: 'Мышь', icon: MousePointer2 },
-  ];
-
-  return (
-    <div className="bg-[#0d0e12] border border-white/[0.07] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
-      <div className="min-w-0">
-        <div className="text-sm font-semibold flex items-center gap-2">
-          <span className="truncate">{guest.client_name}</span>
-          <span
-            className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1 ${rm.bg} ${rm.color}`}
-          >
-            <span className={`w-1.5 h-1.5 rounded-full ${rm.dot}`} />
-            {rm.label}
-          </span>
-        </div>
-        <div className="text-[11px] text-textMuted font-mono tabular-nums mt-0.5">
-          RTT {guest.rtt_ms.toFixed(1)} мс • ↑{guest.tx_mbps.toFixed(1)} Mbps •{' '}
-          {guest.paired ? 'спарен' : 'синхронизация…'}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        {permItems.map((it) => {
-          const Icon = it.icon;
-          const active = perms[it.key];
-          return (
-            <motion.button
-              key={it.key}
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 520, damping: 28 }}
-              disabled={!guest.can_edit_perms || isBusy}
-              onClick={() => onToggle({ ...perms, [it.key]: !active })}
-              title={
-                guest.can_edit_perms
-                  ? `${active ? 'Забрать' : 'Выдать'} доступ: ${it.label}`
-                  : 'Живое изменение прав доступно только на Apollo'
-              }
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors disabled:opacity-35 ${
-                active
-                  ? 'bg-brand text-white border-brand/80 shadow-glowBrand'
-                  : 'bg-panel border-white/[0.08] text-textMuted hover:border-brand/45 hover:text-textMain'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{it.label}</span>
-            </motion.button>
-          );
-        })}
-
-        <button
-          onClick={onKick}
-          className="ml-1 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-danger/15 border border-danger/35 text-danger hover:bg-danger hover:text-white text-[11px] font-semibold transition-all"
-        >
-          <UserX className="w-3.5 h-3.5" />
-          Кикнуть
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block space-y-1.5">
-      <span className="text-[11px] font-medium text-textMuted">{label}</span>
-      {children}
-    </label>
   );
 }

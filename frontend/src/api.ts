@@ -1,6 +1,7 @@
 import { Call, Events, Window } from '@wailsio/runtime';
 import type {
   AppSnapshot,
+  ChangelogResponse,
   ChatMessage,
   GuestPermissions,
   PermissionPreset,
@@ -83,9 +84,10 @@ export const AppAPI = {
   saveSettings: (s: SettingsDTO) => call<SettingsDTO>('SaveSettings', s),
   regenerateOwnerToken: () => call<string>('RegenerateOwnerToken'),
 
-  // Self-updater
+  // Self-updater & changelog
   checkUpdate: () => call<UpdateInfo>('CheckUpdate'),
   applyUpdate: () => call<void>('ApplyUpdate'),
+  getChangelog: () => call<ChangelogResponse>('GetChangelog'),
 
   // Built-in real-time chat
   getChatMessages: () => call<ChatMessage[]>('GetChatMessages'),

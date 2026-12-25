@@ -211,6 +211,11 @@ type WarpLinkService struct {
 	chatSeq      uint64
 	chatWaiters  map[chan protocol.ChatMessage]struct{}
 	bridgeHTTP   *http.Server
+
+	githubAPIBase    string
+	changelogCache   []ReleaseEntry
+	changelogSource  string
+	changelogCacheAt time.Time
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {

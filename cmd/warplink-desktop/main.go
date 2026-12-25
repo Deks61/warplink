@@ -65,7 +65,7 @@ func main() {
 		MinWidth:         880,
 		MinHeight:        580,
 		Frameless:        true,
-		BackgroundColour: application.NewRGB(9, 10, 13),
+		BackgroundColour: application.NewRGB(7, 8, 10),
 		URL:              "/",
 		Windows: application.WindowsWindow{
 			Theme: application.Dark,
