@@ -39,11 +39,15 @@ export function MagneticButton({
   const x = useSpring(xRaw, { stiffness: 320, damping: 22 });
   const y = useSpring(yRaw, { stiffness: 320, damping: 22 });
 
+  const isFullWidth = className.includes('w-full');
+
   function onMove(e: MouseEvent<HTMLButtonElement>) {
-    if (disabled || !ref.current) return;
+    if (disabled || isFullWidth || !ref.current) return;
     const rect = ref.current.getBoundingClientRect();
-    xRaw.set((e.clientX - (rect.left + rect.width / 2)) * strength);
-    yRaw.set((e.clientY - (rect.top + rect.height / 2)) * strength);
+    const dx = (e.clientX - (rect.left + rect.width / 2)) * strength;
+    const dy = (e.clientY - (rect.top + rect.height / 2)) * strength;
+    xRaw.set(Math.max(-5, Math.min(5, dx)));
+    yRaw.set(Math.max(-3, Math.min(3, dy)));
   }
 
   function onLeave() {

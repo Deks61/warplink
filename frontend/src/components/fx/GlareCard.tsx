@@ -56,14 +56,14 @@ export function GlareCard({
       onMouseMove={onMove}
       onMouseLeave={onLeave}
       style={tilt ? { rotateX: rx, rotateY: ry, transformPerspective: 1000 } : undefined}
-      className={`group relative hud-card rounded-xl overflow-hidden transition-colors duration-200 hover:border-hairlineStrong ${className}`}
+      className="group relative hud-card rounded-xl overflow-hidden transition-colors duration-200 hover:border-hairlineStrong"
     >
       <motion.div
         aria-hidden
         className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-0"
         style={{ background: glareBg }}
       />
-      <div className="relative z-10">{children}</div>
+      <div className={`relative z-10 ${className}`}>{children}</div>
     </motion.div>
   );
 }
