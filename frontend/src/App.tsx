@@ -27,6 +27,7 @@ import type {
   AppSnapshot,
   ChatMessage,
   DoctorReport,
+  FileOffer,
   Friend,
   FriendInvitePayload,
   FriendKnockPayload,
@@ -38,6 +39,7 @@ import type {
   RouteMode,
   SettingsDTO,
   SetupProgressEvent,
+  TransferProgress,
   UpdateInfo,
 } from './types';
 import {
@@ -51,6 +53,7 @@ import {
   type IslandMode,
 } from './components/fx';
 import { ToastStack, type ToastItem } from './components/ui';
+import { P2PPanel } from './components/ui/P2PPanel';
 import { ApprovalModal } from './modals/ApprovalModal';
 import { ChangelogModal } from './modals/ChangelogModal';
 import { CoopView, GuestLiveRow } from './views/CoopView';
@@ -144,6 +147,9 @@ export default function App() {
   const [joinReq, setJoinReq] = useState<JoinRequest | null>(null);
   const [friendInvite, setFriendInvite] = useState<FriendInvitePayload | null>(null);
   const [friendKnock, setFriendKnock] = useState<FriendKnockPayload | null>(null);
+  const [autoClipboard, setAutoClipboard] = useState(false);
+  const [incomingOffer, setIncomingOffer] = useState<FileOffer | null>(null);
+  const [transfer, setTransfer] = useState<TransferProgress | null>(null);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
@@ -235,6 +241,17 @@ export default function App() {
             : `ПАНИКА: мышь и клава отобраны (${ev.count}). Нажми Ctrl+Alt+Z ещё раз для кика!`,
           'err'
         );
+      }),
+      onEvent<FileOffer>('app:file_offer', (offer) => {
+        if (offer) setIncomingOffer(offer);
+      }),
+      onEvent<TransferProgress>('app:transfer', (p) => {
+        if (!p) return;
+        setTransfer(p);
+        if (p.status === 'done') {
+          notify(p.direction === 'recv' ? `Файл сохранён: ${p.name}` : `Файл отправлен: ${p.name}`, 'ok');
+          window.setTimeout(() => setTransfer((cur) => (cur?.id === p.id ? null : cur)), 3500);
+        }
       }),
     ];
 
@@ -611,6 +628,39 @@ export default function App() {
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* P2P Clipboard & File Dropzone */}
+              {snap && (
+                <P2PPanel
+                  active={snap.client.active || snap.room.guests.length > 0}
+                  autoClipboard={autoClipboard}
+                  incomingOffer={incomingOffer}
+                  transfer={transfer}
+                  busy={busy}
+                  onToggleAutoClipboard={(v) => {
+                    setAutoClipboard(v);
+                    void AppAPI.setAutoClipboard(v);
+                  }}
+                  onSendClipboard={() =>
+                    void runAction('clip', () => AppAPI.sendClipboard(), 'Буфер обмена отправлен!')
+                  }
+                  onOfferFile={(fp) =>
+                    void runAction('file-send', async () => {
+                      await AppAPI.offerFile(fp);
+                    }, 'Предложение файла отправлено')
+                  }
+                  onAcceptOffer={(id) => {
+                    setIncomingOffer(null);
+                    void runAction('file-acc', async () => {
+                      await AppAPI.acceptFileOffer(id);
+                    });
+                  }}
+                  onRejectOffer={(id) => {
+                    setIncomingOffer(null);
+                    void AppAPI.rejectFileOffer(id);
+                  }}
+                />
+              )}
 
               {/* Routed Tab Views */}
               {snap && (

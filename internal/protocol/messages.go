@@ -336,6 +336,7 @@ type PeerJoined struct {
 	Obfs         ObfsConfig       `json:"obfs"`
 	Relay        RelayConfig      `json:"relay"`
 	HostBasePort int              `json:"host_base_port"`
+	P2PToken     string           `json:"p2p_token,omitempty"`
 }
 
 type RoomMatched struct {
@@ -351,6 +352,7 @@ type RoomMatched struct {
 	Candidates   []string         `json:"candidates"`
 	Obfs         ObfsConfig       `json:"obfs"`
 	Relay        RelayConfig      `json:"relay"`
+	P2PToken     string           `json:"p2p_token,omitempty"`
 }
 
 type UpdateCandidates struct {

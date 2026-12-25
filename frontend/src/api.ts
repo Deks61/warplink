@@ -4,6 +4,7 @@ import type {
   ChangelogResponse,
   ChatMessage,
   DoctorReport,
+  FileOffer,
   Friend,
   FriendLiveStatus,
   GuestPermissions,
@@ -117,6 +118,13 @@ export const AppAPI = {
   runDoctor: () => call<DoctorReport>('RunDoctor'),
   fixDoctorItem: (id: string) => call<DoctorReport>('FixDoctorItem', id),
   fixAllDoctor: () => call<DoctorReport>('FixAllDoctor'),
+
+  // P2P Clipboard & File transfer
+  sendClipboard: () => call<void>('SendClipboard'),
+  setAutoClipboard: (enabled: boolean) => call<void>('SetAutoClipboard', enabled),
+  offerFile: (filePath: string) => call<FileOffer>('OfferFile', filePath),
+  acceptFileOffer: (offerId: string) => call<string>('AcceptFileOffer', offerId),
+  rejectFileOffer: (offerId: string) => call<void>('RejectFileOffer', offerId),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {

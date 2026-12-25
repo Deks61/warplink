@@ -910,6 +910,9 @@ func (s *SignalingServer) establishSession(
 		return
 	}
 	sessionID, hostTok, clientTok := s.relay.CreateSession()
+	var p2pBuf [32]byte
+	_, _ = rand.Read(p2pBuf[:])
+	p2pToken := hex.EncodeToString(p2pBuf[:])
 
 	s.mu.Lock()
 	s.sessions[sessionID] = &activeSession{
@@ -943,6 +946,7 @@ func (s *SignalingServer) establishSession(
 		Candidates:   clientCands,
 		Obfs:         obfs,
 		HostBasePort: basePort,
+		P2PToken:     p2pToken,
 		Relay: protocol.RelayConfig{
 			SessionID:      sessionID,
 			RelayToken:     hostTok,
@@ -962,6 +966,7 @@ func (s *SignalingServer) establishSession(
 		AppName:      appName,
 		Preset:       preset,
 		Obfs:         obfs,
+		P2PToken:     p2pToken,
 		Relay: protocol.RelayConfig{
 			SessionID:      sessionID,
 			RelayToken:     clientTok,

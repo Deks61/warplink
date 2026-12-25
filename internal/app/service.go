@@ -224,6 +224,7 @@ type WarpLinkService struct {
 	hotkeys          hotkeyManager
 	lastPanicAt      time.Time
 	overlay          overlayState
+	p2p              p2pState
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
@@ -246,6 +247,7 @@ func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 	}
 	s.loadPeerMap()
 	s.loadFriends()
+	s.initP2PHub()
 	return s
 }
 
@@ -299,10 +301,11 @@ func (s *WarpLinkService) SetEmitter(fn EventEmitter) {
 func (s *WarpLinkService) Start() {
 	s.startLocalBridge()
 	s.startGlobalHotkeys()
-	s.wg.Add(3)
+	s.wg.Add(4)
 	go s.serverLoop()
 	go s.statsLoop()
 	go s.friendsPingLoop()
+	go s.autoClipboardLoop()
 	// Softly spin up local Radmin listener so friends see online status & can invite/knock immediately
 	// without overriding the configured/active signaling ServerURL.
 	go func() {
@@ -314,6 +317,7 @@ func (s *WarpLinkService) Start() {
 
 func (s *WarpLinkService) Shutdown() {
 	s.cancel()
+	s.stopP2PListeners()
 	s.stopGlobalHotkeys()
 	s.stopLocalBridge()
 	s.DisconnectClient()
@@ -1342,6 +1346,7 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 
 func (s *WarpLinkService) DisconnectClient() {
 	s.moonlight.StopStream()
+	s.stopP2PListeners()
 	s.mu.Lock()
 	cs := s.cliSess
 	s.cliSess = nil
@@ -1739,6 +1744,9 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 	})
 	go s.syncGuestApolloPermissions(pj.SessionID)
 	go s.reconcileEchoCancel()
+	if pj.P2PToken != "" {
+		go s.startP2PListener(pj.P2PToken, true, node)
+	}
 	s.log("info", fmt.Sprintf("Подключается: %s (%s)", pj.ClientName, pj.Preset))
 	s.emitSnapshot()
 }
@@ -1892,6 +1900,10 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 	}
 	cs.node = node
 	s.mu.Unlock()
+
+	if rm.P2PToken != "" {
+		go s.startP2PListener(rm.P2PToken, false, node)
+	}
 
 	// Wait for host WG public key & candidates.
 	if rm.HostWGPub == "" {

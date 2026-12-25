@@ -229,6 +229,27 @@ export interface DoctorReport {
   message?: string;
 }
 
+export interface FileOffer {
+  id: string;
+  name: string;
+  size: number;
+  sha256: string;
+  sender_name: string;
+  stream_url?: string;
+}
+
+export interface TransferProgress {
+  id: string;
+  name: string;
+  direction: 'send' | 'recv';
+  bytes: number;
+  total: number;
+  percent: number;
+  status: 'active' | 'done' | 'error';
+  saved_path?: string;
+  error?: string;
+}
+
 export interface AppSnapshot {
   server: ServerStatus;
   local_server: LocalServerStatus;

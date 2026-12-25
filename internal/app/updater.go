@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.5.0".
-var AppVersion = "v0.5.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.6.0".
+var AppVersion = "v0.6.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,15 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.6.0",
+		Title:       "P2P Буфер обмена и Drag & Drop файлов",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.6.0",
+		Notes: "- Прямой защищённый P2P HTTP-канал (порт 8081 + туннель AmneziaWG 10.77.0.1:8081) с одноразовым токеном сессии\n" +
+			"- Общий буфер обмена: текст и скриншоты PNG с защитой от петли по SHA-256\n" +
+			"- Потоковая передача файлов/модов любого размера (чанки 256 КБ) с проверкой SHA-256 и подтверждением приёма",
+	},
 	{
 		Version:     "v0.5.0",
 		Title:       "Друзья, Approve/Deny, Паника Ctrl+Alt+Z и Диагност",
