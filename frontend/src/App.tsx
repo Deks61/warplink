@@ -1,4 +1,11 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import {
+  AuroraBackground,
+  BorderBeam,
+  ShimmerButton,
+  SpotlightCard,
+} from './components/MotionPrimitives';
 import {
   Monitor,
   Users,
@@ -299,6 +306,7 @@ export default function App() {
   ];
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="flex flex-col h-screen bg-canvas text-textMain border border-white/[0.06] overflow-hidden">
       {/* Custom Frameless Titlebar */}
       <header className="h-10 bg-rail/95 backdrop-blur-md flex items-center justify-between pl-3 pr-1 border-b border-white/[0.06] wails-drag shrink-0">
@@ -308,7 +316,7 @@ export default function App() {
           </div>
           <span className="text-[13px] font-semibold tracking-tight text-textMain">WarpLink</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] text-textMuted font-mono tabular-nums">
-            {updateInfo?.current_version || 'v0.3.1'}
+            {updateInfo?.current_version || 'v0.3.2'}
           </span>
         </div>
 
@@ -404,29 +412,46 @@ export default function App() {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 onClick={() => setTab(item.id)}
                 title={item.label}
-                className={`group relative w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all ${
-                  active
-                    ? 'bg-brand/15 text-textMain border border-brand/35 shadow-glowBrand'
-                    : 'text-textMuted border border-transparent hover:bg-white/[0.04] hover:text-textSub'
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                className={`group relative w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
+                  active ? 'text-textMain' : 'text-textMuted hover:text-textSub'
                 }`}
               >
                 {active && (
-                  <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 w-[3px] h-6 bg-brand rounded-r-full shadow-glowBrand" />
+                  <>
+                    <motion.div
+                      layoutId="nav-active-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-xl bg-brand/15 border border-brand/35 shadow-glowBrand"
+                    />
+                    <motion.span
+                      layoutId="nav-active-bar"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute -left-[7px] top-1/2 -translate-y-1/2 w-[3px] h-6 bg-brand rounded-r-full shadow-glowBrand"
+                    />
+                  </>
                 )}
-                <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#828fff]' : ''}`} />
-                <span className="text-[10px] font-medium leading-none tracking-tight">{item.label}</span>
-              </button>
+                <Icon className={`relative z-10 w-[18px] h-[18px] ${active ? 'text-[#828fff]' : ''}`} />
+                <span className="relative z-10 text-[10px] font-medium leading-none tracking-tight">
+                  {item.label}
+                </span>
+              </motion.button>
             );
           })}
 
           <div className="flex-1" />
 
           {/* Quick Host Toggle */}
-          <button
+          <motion.button
+            whileHover={{ scale: 1.06 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 500, damping: 28 }}
             onClick={() =>
               runAction(
                 'toggle-host',
@@ -436,21 +461,31 @@ export default function App() {
             }
             disabled={busy === 'toggle-host'}
             title={snap.hosting ? 'Остановить хостинг' : 'Запустить хостинг'}
-            className={`w-11 h-11 rounded-xl flex items-center justify-center border transition-all ${
+            className={`relative w-11 h-11 rounded-xl flex items-center justify-center border transition-colors ${
               snap.hosting
                 ? 'bg-ok/15 border-ok/45 text-okGlow shadow-glowOk hover:bg-ok/25'
                 : 'bg-panel border-white/[0.07] text-textMuted hover:text-textMain hover:border-brand/50'
             }`}
           >
             <Power className="w-[18px] h-[18px]" />
-          </button>
+          </motion.button>
         </aside>
 
         {/* Content Pane */}
-        <main className="flex-1 overflow-y-auto p-6 space-y-5 relative ambient-bg">
+        <main className="flex-1 overflow-y-auto p-6 relative ambient-bg">
+          <AuroraBackground />
+          <div className="relative z-10 space-y-5">
           {/* Global Live Connected Guests Bar (Parsec-style) */}
+          <AnimatePresence>
           {snap.room.guests.length > 0 && (
-            <div className="rounded-xl p-4 space-y-3 bg-gradient-to-br from-ok/[0.09] via-[#10141a] to-[#0e1015] border border-ok/35 shadow-glowOk">
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+              className="relative overflow-hidden rounded-xl p-4 space-y-3 bg-gradient-to-br from-ok/[0.09] via-[#10141a] to-[#0e1015] border border-ok/35 shadow-glowOk"
+            >
+              <BorderBeam colorFrom="#34d399" colorTo="#5e6ad2" duration={5} />
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-okGlow flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-okGlow animate-pulse" />
@@ -494,12 +529,21 @@ export default function App() {
                   />
                 ))}
               </div>
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
 
           {/* Active Client Session Banner */}
+          <AnimatePresence>
           {snap.client.active && (
-            <div className="rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-brand/[0.12] via-[#11131b] to-[#0e1015] border border-brand/40 shadow-glowBrand">
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+              className="relative overflow-hidden rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-brand/[0.12] via-[#11131b] to-[#0e1015] border border-brand/40 shadow-glowBrand"
+            >
+              <BorderBeam colorFrom="#828fff" colorTo="#a855f7" duration={5} />
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-10 h-10 rounded-lg bg-brand/20 border border-brand/30 flex items-center justify-center shrink-0">
                   <Monitor className="w-5 h-5 text-[#828fff]" />
@@ -531,8 +575,9 @@ export default function App() {
               >
                 Отключиться
               </button>
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
 
           {/* Setup Progress Bar */}
           {progress && (
@@ -551,6 +596,15 @@ export default function App() {
             </div>
           )}
 
+          {/* TAB CONTENT WITH FLUID TRANSITIONS */}
+          <AnimatePresence mode="wait">
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+          >
           {/* TAB: COOP / SHARE */}
           {tab === 'coop' && (
             <div className="space-y-5 max-w-4xl">
@@ -595,7 +649,8 @@ export default function App() {
               </div>
 
               {/* Join Friend's Room */}
-              <div className="surface-card rounded-2xl p-5 space-y-3.5">
+              <SpotlightCard className="rounded-2xl p-5">
+              <div className="space-y-3.5">
                 <div>
                   <div className="text-sm font-semibold tracking-tight">Подключиться к другу</div>
                   <div className="text-xs text-textMuted mt-0.5">
@@ -630,18 +685,21 @@ export default function App() {
                     <ClipboardPaste className="w-4 h-4" />
                     <span className="hidden sm:inline">Вставить</span>
                   </button>
-                  <button
+                  <ShimmerButton
+                    variant="brand"
                     disabled={busy === 'join' || !isValidJoinInput(joinCode)}
                     onClick={() => runAction('join', () => AppAPI.joinRoom(joinCode))}
-                    className="px-7 rounded-xl bg-gradient-to-b from-[#6c78e0] to-brand hover:from-[#7c87ea] hover:to-[#6571db] disabled:opacity-35 text-white text-sm font-semibold shadow-glowBrand transition-all"
+                    className="px-7 rounded-xl text-sm"
                   >
                     Войти
-                  </button>
+                  </ShimmerButton>
                 </div>
               </div>
+              </SpotlightCard>
 
               {/* Host Invite Room */}
-              <div className="surface-card rounded-2xl p-5 space-y-4">
+              <SpotlightCard spotlightColor="rgba(52, 211, 153, 0.11)" className="rounded-2xl p-5">
+              <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-sm font-semibold tracking-tight">Пригласить друга на этот ПК</div>
@@ -666,8 +724,11 @@ export default function App() {
                     const Icon = meta.icon;
                     const active = roomPreset === key;
                     return (
-                      <button
+                      <motion.button
                         key={key}
+                        whileHover={{ y: -2 }}
+                        whileTap={{ scale: 0.97 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 30 }}
                         onClick={() => {
                           setRoomPreset(key);
                           if (snap.room.active) {
@@ -678,7 +739,7 @@ export default function App() {
                             );
                           }
                         }}
-                        className={`text-left p-3.5 rounded-xl border transition-all ${
+                        className={`text-left p-3.5 rounded-xl border transition-colors ${
                           active
                             ? 'bg-brand/[0.13] border-brand/55 text-textMain shadow-glowBrand'
                             : 'bg-[#0d0e12] border-white/[0.06] text-textSub hover:border-white/15 hover:bg-elevated'
@@ -697,13 +758,14 @@ export default function App() {
                           {meta.label}
                         </div>
                         <div className="text-[11px] text-textMuted mt-2 leading-snug">{meta.desc}</div>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
 
                 {!snap.room.active ? (
-                  <button
+                  <ShimmerButton
+                    variant="ok"
                     disabled={busy === 'create-room'}
                     onClick={() =>
                       runAction(
@@ -712,13 +774,19 @@ export default function App() {
                         'Код комнаты создан'
                       )
                     }
-                    className="w-full py-3 rounded-xl bg-gradient-to-b from-[#2eb850] to-ok hover:from-[#36c95b] hover:to-[#29ad47] disabled:opacity-50 text-white text-sm font-semibold shadow-glowOk transition-all"
+                    className="w-full py-3 rounded-xl text-sm"
                   >
                     {busy === 'create-room' ? 'Запускаем сервер и хост…' : 'Создать код комнаты'}
-                  </button>
+                  </ShimmerButton>
                 ) : (
-                  <div className="rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-ok/[0.11] via-[#0d1014] to-[#0a0c10] border border-ok/35">
-                    <div className="min-w-0">
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+                    className="relative overflow-hidden rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-ok/[0.11] via-[#0d1014] to-[#0a0c10] border border-ok/35"
+                  >
+                    <BorderBeam colorFrom="#34d399" colorTo="#5e6ad2" duration={4.5} />
+                    <div className="min-w-0 relative z-10">
                       <div className="text-[10px] font-semibold text-okGlow/90 uppercase tracking-widest">
                         Инвайт для друга • {PRESET_META[snap.room.preset]?.label}
                       </div>
@@ -726,9 +794,11 @@ export default function App() {
                         {snap.room.invite_string || snap.room.room_code}
                       </div>
                     </div>
-                    <button
+                    <motion.button
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.95 }}
                       onClick={() => copyText('room', snap.room.invite_string || snap.room.room_code)}
-                      className="shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand hover:bg-brandHover text-white text-xs font-semibold shadow-glowBrand transition-all"
+                      className="relative z-10 shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand hover:bg-brandHover text-white text-xs font-semibold shadow-glowBrand transition-colors"
                     >
                       {copiedKey === 'room' ? (
                         <>
@@ -739,8 +809,8 @@ export default function App() {
                           <Copy className="w-4 h-4" /> Копировать
                         </>
                       )}
-                    </button>
-                  </div>
+                    </motion.button>
+                  </motion.div>
                 )}
 
                 {/* Echo Cancelling Toggle */}
@@ -817,6 +887,7 @@ export default function App() {
                   )}
                 </div>
               </div>
+              </SpotlightCard>
             </div>
           )}
 
@@ -1296,7 +1367,8 @@ export default function App() {
                 </div>
               </div>
 
-              <button
+              <ShimmerButton
+                variant="brand"
                 disabled={busy === 'save'}
                 onClick={() =>
                   runAction(
@@ -1308,16 +1380,23 @@ export default function App() {
                     'Настройки сохранены'
                   )
                 }
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#6c78e0] to-brand hover:from-[#7c87ea] hover:to-[#6571db] disabled:opacity-50 text-white text-sm font-semibold shadow-glowBrand transition-all"
+                className="px-6 py-2.5 rounded-xl text-sm"
               >
                 Сохранить настройки
-              </button>
+              </ShimmerButton>
             </div>
           )}
+          </motion.div>
+          </AnimatePresence>
 
           {/* Toast */}
+          <AnimatePresence>
           {toast && (
-            <div
+            <motion.div
+              initial={{ opacity: 0, y: 14, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 32 }}
               className={`fixed bottom-12 right-5 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-md flex items-center gap-2 ${
                 toast.kind === 'ok'
                   ? 'bg-[#101614]/95 border-ok/45 text-okGlow'
@@ -1326,13 +1405,22 @@ export default function App() {
             >
               {toast.kind === 'err' && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
               {toast.text}
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
+          </div>
         </main>
 
         {/* Real-time Room Chat Drawer */}
+        <AnimatePresence>
         {showChat && (
-          <aside className="w-80 bg-rail/95 backdrop-blur-md border-l border-white/[0.06] flex flex-col shrink-0">
+          <motion.aside
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 320, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="bg-rail/95 backdrop-blur-md border-l border-white/[0.06] flex flex-col shrink-0 overflow-hidden"
+          >
             <div className="h-11 px-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-tight">
                 <MessageSquare className="w-4 h-4 text-[#828fff]" />
@@ -1375,8 +1463,11 @@ export default function App() {
                     minute: '2-digit',
                   });
                   return (
-                    <div
+                    <motion.div
                       key={m.id}
+                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
                       className={`rounded-xl px-3 py-2 text-xs border ${
                         m.is_ai
                           ? 'bg-gradient-to-br from-brand/20 to-[#11131d] border-brand/40 text-textMain'
@@ -1397,7 +1488,7 @@ export default function App() {
                         </span>
                       </div>
                       <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>
-                    </div>
+                    </motion.div>
                   );
                 })
               )}
@@ -1431,13 +1522,21 @@ export default function App() {
                 <Send className="w-3.5 h-3.5" />
               </button>
             </form>
-          </aside>
+          </motion.aside>
         )}
+        </AnimatePresence>
       </div>
 
       {/* Collapsible Log Drawer */}
+      <AnimatePresence>
       {showLogs && (
-        <div className="h-36 bg-rail border-t border-white/[0.06] overflow-y-auto px-3.5 py-2 font-mono text-[11px] space-y-1 shrink-0">
+        <motion.div
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 144, opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          className="bg-rail border-t border-white/[0.06] overflow-y-auto px-3.5 py-2 font-mono text-[11px] space-y-1 shrink-0"
+        >
           {logs.length === 0 ? (
             <div className="text-textMuted">Логи появятся при подключении или запуске хоста…</div>
           ) : (
@@ -1458,8 +1557,9 @@ export default function App() {
               </div>
             ))
           )}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Bottom Live Status Bar */}
       <footer className="h-8 bg-rail border-t border-white/[0.06] px-3.5 flex items-center justify-between text-[11px] font-mono shrink-0">
@@ -1504,6 +1604,7 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </MotionConfig>
   );
 }
 
@@ -1523,15 +1624,17 @@ function ToggleSwitch({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-all disabled:opacity-40 ${
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors disabled:opacity-40 ${
         checked
-          ? 'bg-brand border-brand/80 shadow-glowBrand'
-          : 'bg-[#090a0d] border-white/15 hover:border-white/25'
+          ? 'justify-end bg-brand border-brand/80 shadow-glowBrand'
+          : 'justify-start bg-[#090a0d] border-white/15 hover:border-white/25'
       }`}
     >
-      <span
-        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[3px] bg-textMuted'
+      <motion.span
+        layout
+        transition={{ type: 'spring', stiffness: 600, damping: 32 }}
+        className={`inline-block h-3.5 w-3.5 rounded-full shadow ${
+          checked ? 'bg-white' : 'bg-textMuted'
         }`}
       />
     </button>
@@ -1670,8 +1773,11 @@ function GuestLiveRow({
           const Icon = it.icon;
           const active = perms[it.key];
           return (
-            <button
+            <motion.button
               key={it.key}
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 28 }}
               disabled={!guest.can_edit_perms || isBusy}
               onClick={() => onToggle({ ...perms, [it.key]: !active })}
               title={
@@ -1679,7 +1785,7 @@ function GuestLiveRow({
                   ? `${active ? 'Забрать' : 'Выдать'} доступ: ${it.label}`
                   : 'Живое изменение прав доступно только на Apollo'
               }
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all disabled:opacity-35 ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors disabled:opacity-35 ${
                 active
                   ? 'bg-brand text-white border-brand/80 shadow-glowBrand'
                   : 'bg-panel border-white/[0.08] text-textMuted hover:border-brand/45 hover:text-textMain'
@@ -1687,7 +1793,7 @@ function GuestLiveRow({
             >
               <Icon className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{it.label}</span>
-            </button>
+            </motion.button>
           );
         })}
 
