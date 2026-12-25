@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.2.1".
-var AppVersion = "v0.2.1"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.2.2".
+var AppVersion = "v0.2.2"
 
 const githubUpdateRepo = "Deks61/warplink"
 

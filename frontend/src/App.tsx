@@ -267,7 +267,7 @@ export default function App() {
           </div>
           <span className="text-xs font-semibold tracking-wide text-textMain">WarpLink</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-textMuted font-mono">
-            {updateInfo?.current_version || 'v0.2.0'}
+            {updateInfo?.current_version || 'v0.2.2'}
           </span>
         </div>
 
@@ -1196,6 +1196,23 @@ export default function App() {
                       className="accent-brand"
                     />
                     HDR
+                  </label>
+                  <label
+                    className="flex items-center gap-2 cursor-pointer"
+                    title="Включает --absolute-mouse в Moonlight: точные клики для рабочего стола и автоматизации ИИ (для 3D-шутеров лучше выключать)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={settings.stream.absolute_mouse}
+                      onChange={(e) =>
+                        setDraftSettings({
+                          ...settings,
+                          stream: { ...settings.stream, absolute_mouse: e.target.checked },
+                        })
+                      }
+                      className="accent-brand"
+                    />
+                    Абсолютная мышь (рабочий стол / ИИ)
                   </label>
                 </div>
               </div>
