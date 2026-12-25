@@ -8,10 +8,11 @@ import '@fontsource/geist-mono/400.css';
 import '@fontsource/geist-mono/500.css';
 import '@fontsource/geist-mono/600.css';
 import App from './App';
+import OverlayHUD from './views/OverlayHUD';
 import './index.css';
 
+const isOverlay = window.location.hash === '#/overlay';
+
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
+  <StrictMode>{isOverlay ? <OverlayHUD /> : <App />}</StrictMode>
 );

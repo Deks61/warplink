@@ -89,6 +89,7 @@ type SettingsDTO struct {
 	HostAppName       string            `json:"host_app_name"`
 	PreferRelay       bool              `json:"prefer_relay"`
 	EchoCancelDiscord bool              `json:"echo_cancel_discord"`
+	OverlayHotkey     string            `json:"overlay_hotkey"`
 	Stream            auth.StreamPreset `json:"stream"`
 }
 
@@ -480,6 +481,7 @@ func (s *WarpLinkService) settingsDTO() SettingsDTO {
 		HostAppName:       s.cfg.HostAppName,
 		PreferRelay:       s.cfg.PreferRelay,
 		EchoCancelDiscord: s.cfg.EchoCancelDiscord,
+		OverlayHotkey:     s.cfg.OverlayHotkey,
 		Stream:            s.cfg.Stream,
 	}
 }
@@ -516,6 +518,9 @@ func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
 	s.cfg.PreferRelay = dto.PreferRelay
 	s.cfg.EchoCancelDiscord = dto.EchoCancelDiscord
 	s.cfg.EchoCancelConfigured = true
+	if dto.OverlayHotkey != "" {
+		s.cfg.OverlayHotkey = dto.OverlayHotkey
+	}
 	if dto.Stream.Resolution != "" {
 		s.cfg.Stream = dto.Stream
 	}

@@ -1,5 +1,7 @@
-import { Copy, Save, Sparkles, Wifi } from 'lucide-react';
-import type { SettingsDTO } from '../types';
+import { useEffect, useState } from 'react';
+import { Copy, Layers, Monitor, Save, Sparkles, Wifi } from 'lucide-react';
+import { AppAPI, hasWailsRuntime } from '../api';
+import type { DisplayInfo, SettingsDTO } from '../types';
 import { GlareCard, MagneticButton } from '../components/fx';
 import { CustomSelect, Field, SectionTitle, ToggleRow } from '../components/ui';
 
@@ -26,6 +28,23 @@ export function SettingsView({
   onTestPing,
   onCopyToken,
 }: SettingsViewProps) {
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [selectedDisplay, setSelectedDisplay] = useState('');
+  const [hudVisible, setHudVisible] = useState(false);
+
+  useEffect(() => {
+    if (!hasWailsRuntime()) return;
+    AppAPI.listDisplays()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setDisplays(list);
+          const primary = list.find((d) => d.primary) || list[0];
+          setSelectedDisplay(primary.id);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const updateStream = <K extends keyof SettingsDTO['stream']>(k: K, v: SettingsDTO['stream'][K]) => {
     setDraft({ ...draft, stream: { ...draft.stream, [k]: v } });
   };
@@ -228,6 +247,77 @@ export function SettingsView({
             checked={draft.stream.hdr}
             onChange={(v) => updateStream('hdr', v)}
           />
+        </div>
+      </GlareCard>
+
+      {/* SudoVDA Virtual Display & Game HUD Overlay */}
+      <GlareCard tilt={false} className="p-5 space-y-4">
+        <div className="text-sm font-semibold text-ink flex items-center gap-2">
+          <Monitor className="w-4 h-4 text-emerald" />
+          Монитор, виртуальный дисплей (SudoVDA) и игровой HUD
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <Field label="Хоткей интерактивного HUD">
+            <CustomSelect
+              value={draft.overlay_hotkey || 'ctrl+shift+o'}
+              onChange={(v) => setDraft({ ...draft, overlay_hotkey: v })}
+              options={[
+                { value: 'ctrl+shift+o', label: 'Ctrl + Shift + O (не мешает Steam)' },
+                { value: 'shift+tab', label: 'Shift + Tab (как в Steam)' },
+              ]}
+            />
+          </Field>
+          <Field label="Монитор хоста (Apollo output_name)">
+            <div className="flex gap-2">
+              <CustomSelect
+                className="flex-1"
+                value={selectedDisplay || 'default'}
+                onChange={(v) => setSelectedDisplay(v === 'default' ? '' : v)}
+                options={[
+                  { value: 'default', label: 'По умолчанию' },
+                  ...displays.map((d) => ({
+                    value: d.id,
+                    label: `${d.name}${d.primary ? ' ★' : ''}${d.resolution ? ` (${d.resolution})` : ''}`,
+                  })),
+                ]}
+              />
+              <MagneticButton
+                variant="ghost"
+                onClick={() => void AppAPI.setHostDisplay(selectedDisplay)}
+                className="px-3 text-xs shrink-0"
+              >
+                Применить
+              </MagneticButton>
+            </div>
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <MagneticButton
+            variant="ghost"
+            onClick={() => void AppAPI.setVirtualDisplayMode(true, false)}
+            className="px-3.5 py-2 text-xs"
+          >
+            <Layers className="w-3.5 h-3.5 text-emerald" />
+            Включить виртуальный экран (SudoVDA)
+          </MagneticButton>
+          <MagneticButton
+            variant="ghost"
+            onClick={() => void AppAPI.setVirtualDisplayMode(false, false)}
+            className="px-3.5 py-2 text-xs"
+          >
+            Выключить SudoVDA
+          </MagneticButton>
+          <MagneticButton
+            variant={hudVisible ? 'crimson' : 'indigo'}
+            onClick={() => {
+              const next = !hudVisible;
+              setHudVisible(next);
+              void AppAPI.setOverlayVisible(next);
+            }}
+            className="px-3.5 py-2 text-xs"
+          >
+            {hudVisible ? 'Скрыть игровой HUD' : 'Показать игровой HUD'}
+          </MagneticButton>
         </div>
       </GlareCard>
 

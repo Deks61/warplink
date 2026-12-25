@@ -369,3 +369,50 @@ func TestLiveApolloHostStartIfInstalled(t *testing.T) {
 	}
 	t.Logf("live Apollo 0.4.6 OK on port 48350! paired_clients=%d", len(clients))
 }
+
+func TestApolloVirtualDisplayStrictBooleanJSON(t *testing.T) {
+	var rawBody []byte
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "auth", Value: "tok", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		case "/api/clients/update":
+			buf := new(strings.Builder)
+			var tmp [4096]byte
+			n, _ := r.Body.Read(tmp[:])
+			buf.Write(tmp[:n])
+			rawBody = []byte(buf.String())
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	parsed, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+	cli := NewApolloClient(port-1, "warplink", "pw")
+
+	ok, err := cli.SetClientVirtualDisplay(context.Background(), PairedClient{
+		UUID: "uuid-vd",
+		Name: "Friend",
+		Perm: FlexUint32(ApolloPermView | ApolloPermLaunch),
+	}, true)
+	if err != nil || !ok {
+		t.Fatalf("SetClientVirtualDisplay failed: ok=%v err=%v", ok, err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(rawBody, &decoded); err != nil {
+		t.Fatalf("invalid json sent: %s", string(rawBody))
+	}
+	val, exists := decoded["always_use_virtual_display"]
+	if !exists {
+		t.Fatalf("missing always_use_virtual_display in %s", string(rawBody))
+	}
+	b, isBool := val.(bool)
+	if !isBool || !b {
+		t.Fatalf("expected strict JSON boolean true, got %T (%v)", val, val)
+	}
+}

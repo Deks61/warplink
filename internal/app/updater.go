@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.6.0".
-var AppVersion = "v0.6.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.0".
+var AppVersion = "v0.7.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.7.0",
+		Title:       "Виртуальный дисплей SudoVDA и клик-сквозной HUD",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.7.0",
+		Notes: "- Управление виртуальным дисплеем SudoVDA (строгий JSON bool в Apollo — без crash-loop #835)\n" +
+			"- Перечисление мониторов Windows (EnumDisplayDevicesW) и выбор output_name прямо в лаунчере\n" +
+			"- Прозрачный клик-сквозной HUD поверх игры (WS_EX_TRANSPARENT | WS_EX_TOPMOST)\n" +
+			"- Интерактивный режим оверлея по настраиваемому хоткею (Ctrl+Shift+O или Shift+Tab): права гостей, быстрый чат, кик",
+	},
 	{
 		Version:     "v0.6.0",
 		Title:       "P2P Буфер обмена и Drag & Drop файлов",

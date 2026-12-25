@@ -111,7 +111,15 @@ export interface SettingsDTO {
   host_app_name: string;
   prefer_relay: boolean;
   echo_cancel_discord: boolean;
+  overlay_hotkey?: string;
   stream: StreamPreset;
+}
+
+export interface DisplayInfo {
+  id: string;
+  name: string;
+  primary: boolean;
+  resolution: string;
 }
 
 export interface ServerStatus {

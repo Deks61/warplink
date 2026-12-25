@@ -15,6 +15,7 @@ import (
 	"github.com/local/warplink/internal/auth"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"time"
 )
 
 func main() {
@@ -70,6 +71,43 @@ func main() {
 		Windows: application.WindowsWindow{
 			Theme: application.Dark,
 		},
+	})
+
+	// Click-through in-game HUD overlay window (toggled via Ctrl+Shift+O / Shift+Tab).
+	const overlayTitle = "WarpLink HUD Overlay"
+	overlayWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            overlayTitle,
+		Width:            360,
+		Height:           440,
+		X:                24,
+		Y:                24,
+		Frameless:        true,
+		AlwaysOnTop:      true,
+		Hidden:           true,
+		BackgroundType:   application.BackgroundTypeTranslucent,
+		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
+		URL:              "/#/overlay",
+		Windows: application.WindowsWindow{
+			Theme: application.Dark,
+		},
+	})
+
+	svc.SetOverlayVisibilityHandler(func(visible bool) {
+		if visible {
+			overlayWin.Show()
+			go func() {
+				time.Sleep(150 * time.Millisecond)
+				app.ApplyOverlayClickThrough(overlayTitle, false)
+			}()
+		} else {
+			overlayWin.Hide()
+		}
+	})
+	svc.SetOverlayToggleHandler(func(interactive bool) {
+		app.ApplyOverlayClickThrough(overlayTitle, interactive)
+		if interactive {
+			overlayWin.Focus()
+		}
 	})
 
 	// Close-to-tray when hosting is active so friends/personal PCs stay reachable.

@@ -412,6 +412,53 @@ func (a *ApolloClient) UnpairClient(ctx context.Context, clientUUID string) erro
 	return nil
 }
 
+// GetConfig returns Apollo's current configuration object from GET /api/config.
+func (a *ApolloClient) GetConfig(ctx context.Context) (map[string]any, error) {
+	var cfg map[string]any
+	code, body, err := a.doJSON(ctx, http.MethodGet, "/api/config", nil, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	if code < 200 || code >= 300 {
+		return nil, fmt.Errorf("get config HTTP %d: %s", code, strings.TrimSpace(string(body)))
+	}
+	if cfg == nil {
+		cfg = make(map[string]any)
+	}
+	return cfg, nil
+}
+
+// SaveConfig posts a partial/full config patch to POST /api/config.
+func (a *ApolloClient) SaveConfig(ctx context.Context, patch map[string]any) error {
+	code, body, err := a.doJSON(ctx, http.MethodPost, "/api/config", patch, nil)
+	if err != nil {
+		return err
+	}
+	if code < 200 || code >= 300 {
+		return fmt.Errorf("save config HTTP %d: %s", code, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+// ResetDisplayPersistence clears Apollo's stored virtual display bindings.
+func (a *ApolloClient) ResetDisplayPersistence(ctx context.Context) error {
+	code, body, err := a.doJSON(ctx, http.MethodPost, "/api/reset-display-device-persistence", map[string]any{}, nil)
+	if err != nil {
+		return err
+	}
+	if code < 200 || code >= 300 {
+		return fmt.Errorf("reset display persistence HTTP %d: %s", code, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+// SetClientVirtualDisplay updates always_use_virtual_display strictly as a JSON boolean
+// (avoiding Apollo 0.4.6 issue #835 crash-loop caused by string "true"/"false").
+func (a *ApolloClient) SetClientVirtualDisplay(ctx context.Context, client PairedClient, enabled bool) (bool, error) {
+	client.AlwaysUseVirtualDisplay = enabled
+	return a.UpdateClientPermissions(ctx, client, uint32(client.Perm))
+}
+
 // HostProcess manages an Apollo or Sunshine child process running with WarpLink's isolated config.
 type HostProcess struct {
 	exePath    string

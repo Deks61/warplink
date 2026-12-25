@@ -3,6 +3,7 @@ import type {
   AppSnapshot,
   ChangelogResponse,
   ChatMessage,
+  DisplayInfo,
   DoctorReport,
   FileOffer,
   Friend,
@@ -125,6 +126,14 @@ export const AppAPI = {
   offerFile: (filePath: string) => call<FileOffer>('OfferFile', filePath),
   acceptFileOffer: (offerId: string) => call<string>('AcceptFileOffer', offerId),
   rejectFileOffer: (offerId: string) => call<void>('RejectFileOffer', offerId),
+
+  // Display / SudoVDA & Overlay HUD
+  listDisplays: () => call<DisplayInfo[]>('ListDisplays'),
+  setHostDisplay: (outputName: string) => call<void>('SetHostDisplay', outputName),
+  setVirtualDisplayMode: (enabled: boolean, resetPersistence: boolean) =>
+    call<void>('SetVirtualDisplayMode', enabled, resetPersistence),
+  setOverlayVisible: (visible: boolean) => call<void>('SetOverlayVisible', visible),
+  setOverlayInteractive: (interactive: boolean) => call<void>('SetOverlayInteractive', interactive),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {
