@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Monitor,
   Users,
@@ -28,10 +28,15 @@ import {
   Zap,
   KeyRound,
   AlertTriangle,
+  MessageSquare,
+  Send,
+  Bot,
+  Trash2,
 } from 'lucide-react';
 import { AppAPI, WindowControls, hasWailsRuntime, onEvent, onSetupProgress } from './api';
 import type {
   AppSnapshot,
+  ChatMessage,
   GuestInfo,
   GuestPermissions,
   LogEntry,
@@ -152,8 +157,22 @@ export default function App() {
   const [progress, setProgress] = useState<SetupProgressEvent | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showLogs, setShowLogs] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [chatMsgs, setChatMsgs] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [unreadChat, setUnreadChat] = useState(0);
+  const showChatRef = useRef(false);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const [pingTest, setPingTest] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+
+  useEffect(() => {
+    showChatRef.current = showChat;
+    if (showChat) {
+      setUnreadChat(0);
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [showChat, chatMsgs.length]);
 
   const notify = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -180,6 +199,12 @@ export default function App() {
       .then((u) => setUpdateInfo(u))
       .catch(() => {});
 
+    AppAPI.getChatMessages()
+      .then((list) => {
+        if (Array.isArray(list)) setChatMsgs(list);
+      })
+      .catch(() => {});
+
     const offSnap = onEvent<AppSnapshot>('app:snapshot', (s) => {
       if (!s) return;
       setSnap(s);
@@ -195,11 +220,27 @@ export default function App() {
       if (!entry) return;
       setLogs((prev) => [entry, ...prev].slice(0, 60));
     });
+    const offChat = onEvent<ChatMessage>('app:chat', (msg) => {
+      if (!msg || !msg.text) return;
+      setChatMsgs((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        return [...prev, msg].slice(-200);
+      });
+      if (!showChatRef.current) {
+        setUnreadChat((n) => n + 1);
+      }
+    });
+    const offChatClear = onEvent<boolean>('app:chat_clear', () => {
+      setChatMsgs([]);
+      setUnreadChat(0);
+    });
 
     return () => {
       offSnap();
       offProg();
       offLog();
+      offChat();
+      offChatClear();
     };
   }, [notify]);
 
@@ -267,7 +308,7 @@ export default function App() {
           </div>
           <span className="text-xs font-semibold tracking-wide text-textMain">WarpLink</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-textMuted font-mono">
-            {updateInfo?.current_version || 'v0.2.2'}
+            {updateInfo?.current_version || 'v0.3.0'}
           </span>
         </div>
 
@@ -303,6 +344,21 @@ export default function App() {
               <span>Обновить</span>
             </button>
           )}
+          <button
+            onClick={() => setShowChat((v) => !v)}
+            title="Чат комнаты (реалтайм с другом и ИИ)"
+            className={`relative px-2 h-7 flex items-center gap-1 rounded text-[11px] transition-colors ${
+              showChat ? 'bg-brand/25 text-brand' : 'text-textMuted hover:bg-white/10 hover:text-textMain'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Чат</span>
+            {unreadChat > 0 && (
+              <span className="min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center">
+                {unreadChat > 99 ? '99+' : unreadChat}
+              </span>
+            )}
+          </button>
           <button
             onClick={() => setShowLogs((v) => !v)}
             title="Журнал событий"
@@ -1250,6 +1306,108 @@ export default function App() {
             </div>
           )}
         </main>
+
+        {/* Real-time Room Chat Drawer (Discord-style) */}
+        {showChat && (
+          <aside className="w-80 bg-panel border-l border-black/40 flex flex-col shrink-0">
+            <div className="h-11 px-3.5 border-b border-black/30 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <MessageSquare className="w-4 h-4 text-brand" />
+                <span>Чат комнаты</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {chatMsgs.length > 0 && (
+                  <button
+                    onClick={() => AppAPI.clearChat()}
+                    title="Очистить чат"
+                    className="w-7 h-7 flex items-center justify-center rounded text-textMuted hover:bg-white/10 hover:text-danger transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowChat(false)}
+                  title="Скрыть чат"
+                  className="w-7 h-7 flex items-center justify-center rounded text-textMuted hover:bg-white/10 hover:text-textMain transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+              {chatMsgs.length === 0 ? (
+                <div className="text-center text-xs text-textMuted py-8 px-2 space-y-1.5">
+                  <MessageSquare className="w-6 h-6 mx-auto opacity-40" />
+                  <div>Чат пока пуст</div>
+                  <div className="text-[11px] opacity-75">
+                    Пиши здесь на русском в реальном времени — работает поверх туннеля с пингом ~7 мс (и с ИИ без скриншотов!)
+                  </div>
+                </div>
+              ) : (
+                chatMsgs.map((m) => {
+                  const isMine = m.sender_id === snap.settings.device_id && !m.is_ai;
+                  const timeStr = new Date(m.ts || Date.now()).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  return (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl px-3 py-2 text-xs border ${
+                        m.is_ai
+                          ? 'bg-brand/15 border-brand/40 text-textMain'
+                          : isMine
+                            ? 'bg-elevated border-borderSubtle text-textMain ml-4'
+                            : 'bg-rail border-borderSubtle text-textMain mr-4'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-semibold text-[11px] flex items-center gap-1 truncate">
+                          {m.is_ai && <Bot className="w-3.5 h-3.5 text-brand shrink-0" />}
+                          <span className={m.is_ai ? 'text-brand' : isMine ? 'text-ok' : 'text-textSub'}>
+                            {m.sender_name || 'Гость'}
+                          </span>
+                        </span>
+                        <span className="text-[10px] text-textMuted font-mono shrink-0">{timeStr}</span>
+                      </div>
+                      <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={chatBottomRef} />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const txt = chatInput.trim();
+                if (!txt) return;
+                setChatInput('');
+                AppAPI.sendChatMessage(txt).catch((err) =>
+                  notify('err', err instanceof Error ? err.message : String(err))
+                );
+              }}
+              className="p-2.5 border-t border-black/30 flex gap-2 shrink-0"
+            >
+              <input
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Написать в чат…"
+                className="flex-1 bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs text-textMain placeholder:text-textMuted/50"
+              />
+              <button
+                type="submit"
+                disabled={!chatInput.trim()}
+                className="px-3 py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-40 text-white transition-colors"
+                title="Отправить (Enter)"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </aside>
+        )}
       </div>
 
       {/* Collapsible Log Drawer */}

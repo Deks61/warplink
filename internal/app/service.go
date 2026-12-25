@@ -206,6 +206,11 @@ type WarpLinkService struct {
 	localSrvIP      string
 	localSrvRadmin  bool
 	localSrvErr     string
+
+	chatMessages []protocol.ChatMessage
+	chatSeq      uint64
+	chatWaiters  map[chan protocol.ChatMessage]struct{}
+	bridgeHTTP   *http.Server
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
@@ -221,6 +226,7 @@ func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 		reconnectCh:  make(chan struct{}, 1),
 		hostSessions: make(map[uint32]*hostSession),
 		peerMap:      make(map[string]string),
+		chatWaiters:  make(map[chan protocol.ChatMessage]struct{}),
 	}
 	s.loadPeerMap()
 	return s
@@ -274,6 +280,7 @@ func (s *WarpLinkService) SetEmitter(fn EventEmitter) {
 }
 
 func (s *WarpLinkService) Start() {
+	s.startLocalBridge()
 	s.wg.Add(2)
 	go s.serverLoop()
 	go s.statsLoop()
@@ -281,6 +288,7 @@ func (s *WarpLinkService) Start() {
 
 func (s *WarpLinkService) Shutdown() {
 	s.cancel()
+	s.stopLocalBridge()
 	s.DisconnectClient()
 	s.StopHosting()
 	s.StopLocalServer()
@@ -1580,6 +1588,10 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 		k, _ := protocol.DecodePayload[protocol.Kicked](env)
 		s.DisconnectClient()
 		s.log("warn", "Вы отключены хостом: "+k.Reason)
+
+	case protocol.TypeChatMessage:
+		cm, _ := protocol.DecodePayload[protocol.ChatMessage](env)
+		s.handleIncomingChat(cm)
 
 	case protocol.TypeError:
 		em, _ := protocol.DecodePayload[protocol.ErrorMsg](env)

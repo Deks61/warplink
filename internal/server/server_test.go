@@ -221,6 +221,30 @@ func TestSignalingAuthAndRooms(t *testing.T) {
 		t.Fatalf("expected relay udp addr port %d, got %s", ua.Port, rm.Relay.UDPAddr)
 	}
 
+	// 4.5. Chat messages relay bidirectionally between host and guest.
+	guest.send(t, protocol.TypeChatMessage, protocol.ChatMessage{
+		SessionID:  rm.SessionID,
+		SenderName: "Vasya",
+		Text:       "Привет из чата!",
+	})
+	chatEnv := host.readType(t, protocol.TypeChatMessage)
+	chatMsg, _ := protocol.DecodePayload[protocol.ChatMessage](chatEnv)
+	if chatMsg.Text != "Привет из чата!" || chatMsg.SenderID != guest.deviceID {
+		t.Fatalf("unexpected relayed chat msg: %+v", chatMsg)
+	}
+
+	host.send(t, protocol.TypeChatMessage, protocol.ChatMessage{
+		SessionID:  pj.SessionID,
+		SenderName: "AI",
+		Text:       "Здарова, Vasya!",
+		IsAI:       true,
+	})
+	replyEnv := guest.readType(t, protocol.TypeChatMessage)
+	replyMsg, _ := protocol.DecodePayload[protocol.ChatMessage](replyEnv)
+	if replyMsg.Text != "Здарова, Vasya!" || !replyMsg.IsAI {
+		t.Fatalf("unexpected relayed AI reply: %+v", replyMsg)
+	}
+
 	// 5. Kick guest -> guest receives kicked event.
 	host.send(t, protocol.TypeKickGuest, protocol.KickGuest{SessionID: pj.SessionID, Reason: "done playing"})
 	kEnv := guest.readType(t, protocol.TypeKicked)

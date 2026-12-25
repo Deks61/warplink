@@ -488,6 +488,8 @@ func (s *SignalingServer) dispatch(ctx context.Context, p *peerConn, env protoco
 		s.handlePairReady(ctx, p, env)
 	case protocol.TypeKickGuest:
 		s.handleKickGuest(ctx, p, env)
+	case protocol.TypeChatMessage:
+		s.handleChatMessage(ctx, p, env)
 	default:
 		_ = p.send(ctx, protocol.TypeError, protocol.ErrorMsg{
 			Code:    "unknown_type",
@@ -840,6 +842,73 @@ func (s *SignalingServer) handlePairReady(ctx context.Context, p *peerConn, env 
 		return
 	}
 	_ = other.send(ctx, protocol.TypePairReady, req)
+}
+
+func (s *SignalingServer) handleChatMessage(ctx context.Context, p *peerConn, env protocol.Envelope) {
+	req, err := protocol.DecodePayload[protocol.ChatMessage](env)
+	if err != nil {
+		return
+	}
+	req.Text = strings.TrimSpace(req.Text)
+	if req.Text == "" {
+		return
+	}
+	if len(req.Text) > 4000 {
+		req.Text = req.Text[:4000]
+	}
+	req.SenderID = p.id
+	if strings.TrimSpace(req.SenderName) == "" {
+		req.SenderName = p.deviceName
+	}
+	if req.TS == 0 {
+		req.TS = time.Now().UnixMilli()
+	}
+
+	var recipients []*peerConn
+	seen := make(map[string]bool)
+
+	s.mu.RLock()
+	if req.SessionID != 0 {
+		if sess := s.sessions[req.SessionID]; sess != nil {
+			var otherID string
+			if p.id == sess.hostID {
+				otherID = sess.clientID
+			} else if p.id == sess.clientID {
+				otherID = sess.hostID
+			}
+			if otherID != "" {
+				if other := s.peers[otherID]; other != nil {
+					recipients = append(recipients, other)
+					seen[otherID] = true
+				}
+			}
+		}
+	}
+	if len(recipients) == 0 {
+		if sids := s.peerSess[p.id]; sids != nil {
+			for sid := range sids {
+				sess := s.sessions[sid]
+				if sess == nil {
+					continue
+				}
+				otherID := sess.clientID
+				if otherID == p.id {
+					otherID = sess.hostID
+				}
+				if !seen[otherID] {
+					if other := s.peers[otherID]; other != nil {
+						recipients = append(recipients, other)
+						seen[otherID] = true
+					}
+				}
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	for _, r := range recipients {
+		_ = r.send(ctx, protocol.TypeChatMessage, req)
+	}
 }
 
 func (s *SignalingServer) handleKickGuest(ctx context.Context, p *peerConn, env protocol.Envelope) {

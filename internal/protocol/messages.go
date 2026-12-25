@@ -59,6 +59,7 @@ const (
 	TypePairReady           = "pair_ready"
 	TypeKickGuest           = "kick_guest"
 	TypeKicked              = "kicked"
+	TypeChatMessage         = "chat_message"
 )
 
 type PermissionPreset string
@@ -360,6 +361,17 @@ type KickGuest struct {
 type Kicked struct {
 	SessionID uint32 `json:"session_id"`
 	Reason    string `json:"reason"`
+}
+
+type ChatMessage struct {
+	ID         uint64 `json:"id"`
+	SessionID  uint32 `json:"session_id,omitempty"`
+	RoomCode   string `json:"room_code,omitempty"`
+	SenderID   string `json:"sender_id,omitempty"`
+	SenderName string `json:"sender_name"`
+	Text       string `json:"text"`
+	IsAI       bool   `json:"is_ai,omitempty"`
+	TS         int64  `json:"ts"`
 }
 
 // UDP wire framing constants shared between server relay and client MagicBind.

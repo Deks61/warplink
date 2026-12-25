@@ -1,6 +1,7 @@
 import { Call, Events, Window } from '@wailsio/runtime';
 import type {
   AppSnapshot,
+  ChatMessage,
   GuestPermissions,
   PermissionPreset,
   RuntimeStatus,
@@ -85,6 +86,11 @@ export const AppAPI = {
   // Self-updater
   checkUpdate: () => call<UpdateInfo>('CheckUpdate'),
   applyUpdate: () => call<void>('ApplyUpdate'),
+
+  // Built-in real-time chat
+  getChatMessages: () => call<ChatMessage[]>('GetChatMessages'),
+  sendChatMessage: (text: string) => call<ChatMessage>('SendChatMessage', text),
+  clearChat: () => call<void>('ClearChat'),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {

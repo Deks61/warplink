@@ -133,6 +133,17 @@ export interface LogEntry {
   message: string;
 }
 
+export interface ChatMessage {
+  id: number;
+  session_id?: number;
+  room_code?: string;
+  sender_id?: string;
+  sender_name: string;
+  text: string;
+  is_ai?: boolean;
+  ts: number;
+}
+
 export interface UpdateInfo {
   current_version: string;
   latest_version: string;

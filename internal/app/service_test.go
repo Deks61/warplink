@@ -262,3 +262,75 @@ func TestGuestLivePermissionUpdateAndPeerMap(t *testing.T) {
 		t.Fatalf("mask mismatch after revoke: got %#x want %#x", lastPerm, engine.ApolloPermMaskForGuest(gp))
 	}
 }
+
+func TestChatBridgeLongPollAndSend(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := auth.LoadOrCreate(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWarpLinkService(cfg, dir)
+	defer svc.cancel()
+
+	ts := httptest.NewServer(svc.LocalBridgeHandler())
+	defer ts.Close()
+
+	// 1. Start long-poll waiting for an incoming peer message (only_peer=1).
+	waitRes := make(chan []protocol.ChatMessage, 1)
+	go func() {
+		resp, err := http.Get(ts.URL + "/chat/wait?after=0&timeout=5&only_peer=1")
+		if err != nil {
+			waitRes <- nil
+			return
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Messages []protocol.ChatMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		waitRes <- out.Messages
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+
+	// 2. Sending an AI message via POST /chat/send must NOT wake only_peer=1 waiter.
+	sendResp, err := http.Post(ts.URL+"/chat/send", "application/json",
+		strings.NewReader(`{"text":"Здарова из AI!","sender":"AI","is_ai":true}`))
+	if err != nil {
+		t.Fatalf("POST /chat/send failed: %v", err)
+	}
+	sendResp.Body.Close()
+	if sendResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /chat/send, got %d", sendResp.StatusCode)
+	}
+
+	// 3. Incoming peer message MUST immediately wake the long-poll waiter.
+	svc.handleIncomingChat(protocol.ChatMessage{
+		SenderID:   "peer-megatron",
+		SenderName: "MEGATRON3000",
+		Text:       "Привет, как дела?",
+	})
+
+	select {
+	case msgs := <-waitRes:
+		if len(msgs) != 1 || msgs[0].Text != "Привет, как дела?" || msgs[0].SenderName != "MEGATRON3000" {
+			t.Fatalf("unexpected long-poll result: %+v", msgs)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("long-poll /chat/wait timed out instead of waking on peer message")
+	}
+
+	// 4. GET /chat returns both AI and peer messages in order.
+	allResp, err := http.Get(ts.URL + "/chat?after=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer allResp.Body.Close()
+	var all struct {
+		Messages []protocol.ChatMessage `json:"messages"`
+	}
+	_ = json.NewDecoder(allResp.Body).Decode(&all)
+	if len(all.Messages) != 2 || !all.Messages[0].IsAI || all.Messages[1].SenderName != "MEGATRON3000" {
+		t.Fatalf("unexpected full chat history: %+v", all.Messages)
+	}
+}
