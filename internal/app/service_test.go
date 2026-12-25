@@ -153,7 +153,7 @@ func TestWaitForTunnelHTTP(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("<root status_code=\"200\"></root>"))
+		_, _ = w.Write([]byte("<root status_code=\"200\"><uniqueid>HOST-UUID-123</uniqueid></root>"))
 	}))
 	defer srv.Close()
 
@@ -162,8 +162,12 @@ func TestWaitForTunnelHTTP(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := waitForTunnelHTTP(ctx, u.Hostname(), port, 2*time.Second); err != nil {
+	uid, err := waitForTunnelHTTP(ctx, u.Hostname(), port, 2*time.Second)
+	if err != nil {
 		t.Fatalf("waitForTunnelHTTP failed: %v", err)
+	}
+	if uid != "HOST-UUID-123" {
+		t.Fatalf("expected uid HOST-UUID-123, got %q", uid)
 	}
 	if hits.Load() < 3 {
 		t.Fatalf("expected >= 3 polls, got %d", hits.Load())

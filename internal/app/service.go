@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -1855,13 +1857,17 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 	s.emitSnapshot()
 
 	// Wait for AmneziaWG tunnel HTTP /serverinfo before starting pairing.
-	if err := waitForTunnelHTTP(csCtx, proxy.LocalIP(), rm.HostBasePort, 12*time.Second); err != nil {
+	hostUniqueID, err := waitForTunnelHTTP(csCtx, proxy.LocalIP(), rm.HostBasePort, 12*time.Second)
+	if err != nil {
 		if csCtx.Err() != nil {
 			return
 		}
 		s.setClientError("Туннель не ответил (/serverinfo): " + err.Error())
 		return
 	}
+
+	// Prune stale/duplicate hosts in Moonlight.ini so Moonlight never confuses old UUIDs or Radmin mDNS entries.
+	_ = s.moonlight.PruneStaleHosts(proxy.LocalIP(), hostUniqueID)
 
 	// Skip pairing completely if Moonlight is already paired with this host.
 	// This avoids re-triggering Apollo's browser popup (https://localhost:<port+1>/pin#PIN)
@@ -2030,35 +2036,42 @@ func (s *WarpLinkService) statsLoop() {
 	}
 }
 
-func waitForTunnelHTTP(ctx context.Context, host string, port int, timeout time.Duration) error {
+var reServerUniqueID = regexp.MustCompile(`(?i)<uniqueid>([^<]+)</uniqueid>`)
+
+func waitForTunnelHTTP(ctx context.Context, host string, port int, timeout time.Duration) (string, error) {
 	target := fmt.Sprintf("http://%s:%d/serverinfo", host, port)
 	cli := &http.Client{Timeout: 2 * time.Second}
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
-			return err
+			return "", err
 		}
 		resp, err := cli.Do(req)
 		if err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return nil
+				var uid string
+				if m := reServerUniqueID.FindSubmatch(body); len(m) == 2 {
+					uid = strings.TrimSpace(string(m[1]))
+				}
+				return uid, nil
 			}
 			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 		} else {
 			lastErr = err
 		}
 		if time.Now().After(deadline) {
-			return lastErr
+			return "", lastErr
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

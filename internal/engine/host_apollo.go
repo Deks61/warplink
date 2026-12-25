@@ -91,6 +91,7 @@ func GenerateSunshineConfig(opts HostConfigOptions) string {
 	fmt.Fprintf(&b, "address_family = ipv4\n")
 	fmt.Fprintf(&b, "origin_web_ui_allowed = pc\n")
 	fmt.Fprintf(&b, "upnp = disabled\n")
+	fmt.Fprintf(&b, "enable_discovery = disabled\n")
 	fmt.Fprintf(&b, "system_tray = disabled\n")
 	fmt.Fprintf(&b, "install_steam_audio_drivers = disabled\n")
 	fmt.Fprintf(&b, "keep_sink_default = disabled\n")

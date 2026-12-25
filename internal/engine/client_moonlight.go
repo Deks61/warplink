@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +145,139 @@ func BuildStreamArgs(opts StreamOptions) []string {
 	}
 	args = append(args, formatTarget(opts.HostAddr, opts.BasePort), appName)
 	return args
+}
+
+// PortableINIPath returns the QSettings INI path used by portable moonlight-qt.
+func (m *MoonlightRunner) PortableINIPath() string {
+	return filepath.Join(m.runtimeDir, "Moonlight Game Streaming Project", "Moonlight.ini")
+}
+
+// PruneStaleHosts cleans stale or duplicate entries from the [hosts] section of
+// Moonlight.ini (e.g. old UUIDs on 127.0.0.2, mDNS-discovered 26.x.x.x entries, or
+// empty-cert entries) while keeping [General] (client cert/key) and any valid paired
+// entry matching activeUUID intact.
+func (m *MoonlightRunner) PruneStaleHosts(localIP, activeUUID string) error {
+	iniPath := m.PortableINIPath()
+	raw, err := os.ReadFile(iniPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	var out []string
+	inHosts := false
+	type hostEntry struct {
+		idx   int
+		lines []string
+		props map[string]string
+	}
+	entries := make(map[int]*hostEntry)
+	var otherHostLines []string
+
+	flushHosts := func() {
+		if len(entries) == 0 && len(otherHostLines) == 0 {
+			return
+		}
+		ids := make([]int, 0, len(entries))
+		for id := range entries {
+			ids = append(ids, id)
+		}
+		sort.Ints(ids)
+
+		kept := make([]*hostEntry, 0, len(ids))
+		seenActive := false
+		for _, id := range ids {
+			e := entries[id]
+			uuid := strings.TrimSpace(e.props["uuid"])
+			manAddr := strings.TrimSpace(e.props["manualaddress"])
+			locAddr := strings.TrimSpace(e.props["localaddress"])
+			srvCert := strings.TrimSpace(e.props["srvcert"])
+			emptyCert := srvCert == "" || strings.Contains(srvCert, `BEGIN CERTIFICATE-----\n-----END CERTIFICATE`)
+
+			isActive := activeUUID != "" && strings.EqualFold(uuid, activeUUID)
+			if isActive {
+				if seenActive {
+					continue
+				}
+				seenActive = true
+				kept = append(kept, e)
+				continue
+			}
+
+			// Drop entries colliding with our loopback proxy, Radmin mDNS duplicates, or unpaired ghosts.
+			if emptyCert || (localIP != "" && manAddr == localIP) || strings.HasPrefix(locAddr, "26.") {
+				continue
+			}
+			kept = append(kept, e)
+		}
+
+		for _, ol := range otherHostLines {
+			if strings.HasPrefix(ol, "size=") {
+				continue
+			}
+			out = append(out, ol)
+		}
+		for newIdx, e := range kept {
+			prefix := strconv.Itoa(newIdx+1) + `\`
+			oldPrefix := strconv.Itoa(e.idx) + `\`
+			for _, l := range e.lines {
+				out = append(out, prefix+strings.TrimPrefix(l, oldPrefix))
+			}
+		}
+		out = append(out, fmt.Sprintf("size=%d", len(kept)))
+		entries = make(map[int]*hostEntry)
+		otherHostLines = nil
+	}
+
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "[") && strings.HasSuffix(trim, "]") {
+			if inHosts {
+				flushHosts()
+				inHosts = false
+			}
+			out = append(out, line)
+			if strings.EqualFold(trim, "[hosts]") {
+				inHosts = true
+			}
+			continue
+		}
+		if !inHosts {
+			out = append(out, line)
+			continue
+		}
+		if trim == "" {
+			continue
+		}
+		if slash := strings.IndexByte(line, '\\'); slash > 0 {
+			if idx, convErr := strconv.Atoi(line[:slash]); convErr == nil && idx > 0 {
+				e := entries[idx]
+				if e == nil {
+					e = &hostEntry{idx: idx, props: make(map[string]string)}
+					entries[idx] = e
+				}
+				e.lines = append(e.lines, line)
+				rest := line[slash+1:]
+				if eq := strings.IndexByte(rest, '='); eq > 0 {
+					e.props[strings.ToLower(rest[:eq])] = rest[eq+1:]
+				}
+				continue
+			}
+		}
+		otherHostLines = append(otherHostLines, line)
+	}
+	if inHosts {
+		flushHosts()
+	}
+
+	newContent := strings.Join(out, "\n")
+	if newContent == strings.ReplaceAll(string(raw), "\r\n", "\n") {
+		return nil
+	}
+	return os.WriteFile(iniPath, []byte(newContent), 0o644)
 }
 
 func (m *MoonlightRunner) NewPairCmd(ctx context.Context, hostAddr string, basePort int, pin string) (*exec.Cmd, error) {

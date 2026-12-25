@@ -295,6 +295,56 @@ func TestApolloUpdateClientPreservesFieldsAndFullInputMask(t *testing.T) {
 	}
 }
 
+func TestMoonlightPruneStaleHosts(t *testing.T) {
+	tmp := t.TempDir()
+	r := NewMoonlightRunner(tmp)
+	iniPath := r.PortableINIPath()
+	if err := os.MkdirAll(filepath.Dir(iniPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sample := `[General]
+uniqueid=7f12b6179f001f89
+
+[hosts]
+1\hostname=MEGATRON3000
+1\uuid=OLD-MDNS-UUID
+1\localaddress=26.39.96.24
+1\manualaddress=
+1\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n)
+2\hostname=MEGATRON3000
+2\uuid=OLD-LOOPBACK-UUID
+2\localaddress=127.0.0.2
+2\manualaddress=127.0.0.2
+2\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----\nVALIDCERT\n-----END CERTIFICATE-----\n)
+3\hostname=MEGATRON3000
+3\uuid=ACTIVE-UUID
+3\localaddress=127.0.0.2
+3\manualaddress=127.0.0.2
+3\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----\nACTIVECERT\n-----END CERTIFICATE-----\n)
+size=3
+`
+	if err := os.WriteFile(iniPath, []byte(sample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PruneStaleHosts("127.0.0.2", "ACTIVE-UUID"); err != nil {
+		t.Fatalf("PruneStaleHosts: %v", err)
+	}
+	gotBytes, err := os.ReadFile(iniPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(gotBytes)
+	if !strings.Contains(got, "uniqueid=7f12b6179f001f89") {
+		t.Fatalf("[General] must be preserved:\n%s", got)
+	}
+	if strings.Contains(got, "OLD-MDNS-UUID") || strings.Contains(got, "OLD-LOOPBACK-UUID") {
+		t.Fatalf("stale entries must be removed:\n%s", got)
+	}
+	if !strings.Contains(got, "1\\uuid=ACTIVE-UUID") || !strings.Contains(got, "size=1") {
+		t.Fatalf("active entry must be kept and renumbered to 1 with size=1:\n%s", got)
+	}
+}
+
 func TestLiveApolloHostStartIfInstalled(t *testing.T) {
 	exe := `C:\Program Files\Apollo\sunshine.exe`
 	if _, err := os.Stat(exe); err != nil {
