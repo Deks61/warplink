@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { motion } from 'motion/react';
 
 interface WarpLinkLogoProps {
@@ -8,15 +7,9 @@ interface WarpLinkLogoProps {
 }
 
 /**
- * Official WarpLink "Warp-Link Monogram" vector badge.
- * Gradient Crimson (#FF6363) -> Indigo (#6366F1) -> Emerald (#3ECF8E) on obsidian squircle.
+ * Clean flat vector WarpLink monogram (matches v0.9.0 desktop aesthetic).
  */
-export function WarpLinkLogo({ size = 28, animated = false, className = '' }: WarpLinkLogoProps) {
-  const uid = useId().replace(/:/g, '');
-  const bgId = `wl-bg-${uid}`;
-  const gradId = `wl-grad-${uid}`;
-  const glowId = `wl-glow-${uid}`;
-
+export function WarpLinkLogo({ size = 24, animated = false, className = '' }: WarpLinkLogoProps) {
   return (
     <svg
       width={size}
@@ -26,39 +19,19 @@ export function WarpLinkLogo({ size = 28, animated = false, className = '' }: Wa
       className={className}
       aria-label="WarpLink"
     >
-      <defs>
-        <linearGradient id={bgId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#161926" />
-          <stop offset="100%" stopColor="#07080c" />
-        </linearGradient>
-        <linearGradient id={gradId} x1="18" y1="50" x2="82" y2="50" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ff6363" />
-          <stop offset="50%" stopColor="#6366f1" />
-          <stop offset="100%" stopColor="#3ecf8e" />
-        </linearGradient>
-        <filter id={glowId} x="-35%" y="-35%" width="170%" height="170%">
-          <feGaussianBlur stdDeviation="4.5" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
-      {/* Obsidian squircle badge */}
       {animated ? (
         <motion.rect
           x="4"
           y="4"
           width="92"
           height="92"
-          rx="26"
-          fill={`url(#${bgId})`}
-          stroke="rgba(255,255,255,0.18)"
-          strokeWidth="2"
-          initial={{ scale: 0.82, opacity: 0 }}
+          rx="24"
+          fill="#181C26"
+          stroke="rgba(255,255,255,0.14)"
+          strokeWidth="2.5"
+          initial={{ scale: 0.88, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.4, ease: [0.25, 1, 0.5, 1] }}
         />
       ) : (
         <rect
@@ -66,82 +39,61 @@ export function WarpLinkLogo({ size = 28, animated = false, className = '' }: Wa
           y="4"
           width="92"
           height="92"
-          rx="26"
-          fill={`url(#${bgId})`}
-          stroke="rgba(255,255,255,0.18)"
-          strokeWidth="2"
-        />
-      )}
-
-      {/* Subtle orbital ring */}
-      {animated ? (
-        <motion.circle
-          cx="50"
-          cy="50"
-          r="34.5"
+          rx="24"
+          fill="#181C26"
           stroke="rgba(255,255,255,0.14)"
-          strokeWidth="1.3"
-          initial={{ pathLength: 0, opacity: 0 }}
-          animate={{ pathLength: 1, opacity: 1 }}
-          transition={{ pathLength: { duration: 1.0, delay: 0.15, ease: 'easeInOut' }, opacity: { duration: 0.2, delay: 0.15 } }}
+          strokeWidth="2.5"
         />
-      ) : (
-        <circle cx="50" cy="50" r="34.5" stroke="rgba(255,255,255,0.12)" strokeWidth="1.2" />
       )}
 
-      {/* Main W monogram path */}
       {animated ? (
         <>
           <motion.path
-            d="M20 30 L34 71 L50 44 L66 71 L80 30"
-            stroke={`url(#${gradId})`}
+            d="M22 31 L35 70 L50 45 L65 70 L78 31"
+            stroke="#4C82FB"
             strokeWidth="11"
             strokeLinecap="butt"
             strokeLinejoin="round"
-            filter={`url(#${glowId})`}
             initial={{ pathLength: 0, opacity: 0 }}
             animate={{ pathLength: 1, opacity: 1 }}
             transition={{
-              pathLength: { duration: 0.95, delay: 0.12, ease: [0.22, 1, 0.36, 1] },
-              opacity: { duration: 0.18, delay: 0.12 },
+              pathLength: { duration: 0.9, delay: 0.12, ease: [0.22, 1, 0.36, 1] },
+              opacity: { duration: 0.16, delay: 0.12 },
             }}
           />
-          {/* Rounded endcaps fade in cleanly right after draw-in completes */}
           <motion.path
-            d="M20 30 L34 71 L50 44 L66 71 L80 30"
-            stroke={`url(#${gradId})`}
+            d="M22 31 L35 70 L50 45 L65 70 L78 31"
+            stroke="#4C82FB"
             strokeWidth="11"
             strokeLinecap="round"
             strokeLinejoin="round"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.28, delay: 0.98 }}
+            transition={{ duration: 0.25, delay: 0.95 }}
           />
         </>
       ) : (
         <path
-          d="M20 30 L34 71 L50 44 L66 71 L80 30"
-          stroke={`url(#${gradId})`}
+          d="M22 31 L35 70 L50 45 L65 70 L78 31"
+          stroke="#4C82FB"
           strokeWidth="11"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
       )}
 
-      {/* Central link spark node */}
       {animated ? (
         <motion.circle
           cx="50"
           cy="30"
-          r="3.8"
-          fill="#ffffff"
-          filter={`url(#${glowId})`}
+          r="4.2"
+          fill="#F2F4F8"
           initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: [0, 1.45, 1], opacity: 1 }}
-          transition={{ duration: 0.55, delay: 0.95, ease: [0.16, 1, 0.3, 1] }}
+          animate={{ scale: [0, 1.35, 1], opacity: 1 }}
+          transition={{ duration: 0.45, delay: 0.9, ease: [0.16, 1, 0.3, 1] }}
         />
       ) : (
-        <circle cx="50" cy="30" r="3.4" fill="#ffffff" />
+        <circle cx="50" cy="30" r="4" fill="#F2F4F8" />
       )}
     </svg>
   );

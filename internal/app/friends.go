@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/local/warplink/internal/doctor"
+	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
 )
 
@@ -38,6 +40,9 @@ type FriendLiveStatus struct {
 	Version    string `json:"version,omitempty"`
 	RoomActive bool   `json:"room_active"`
 	Hosting    bool   `json:"hosting"`
+	GPU        string `json:"gpu,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+	HasPreview bool   `json:"has_preview"`
 }
 
 type FriendPingResponse struct {
@@ -46,6 +51,9 @@ type FriendPingResponse struct {
 	Version    string `json:"version"`
 	RoomActive bool   `json:"room_active"`
 	Hosting    bool   `json:"hosting"`
+	GPU        string `json:"gpu,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+	HasPreview bool   `json:"has_preview"`
 }
 
 type FriendInvitePayload struct {
@@ -160,6 +168,9 @@ func (s *WarpLinkService) ListFriends() []FriendLiveStatus {
 			st.Version = live.Version
 			st.RoomActive = live.RoomActive
 			st.Hosting = live.Hosting
+			st.GPU = live.GPU
+			st.Resolution = live.Resolution
+			st.HasPreview = live.HasPreview
 		}
 		out = append(out, st)
 	}
@@ -287,6 +298,9 @@ func (s *WarpLinkService) pingFriendsOnce() {
 				live.Version = pr.Version
 				live.RoomActive = pr.RoomActive
 				live.Hosting = pr.Hosting
+				live.GPU = pr.GPU
+				live.Resolution = pr.Resolution
+				live.HasPreview = pr.HasPreview
 				if pr.DeviceID != "" && f.DeviceID == "" {
 					s.mu.Lock()
 					for i := range s.friends {
@@ -327,6 +341,7 @@ func (s *WarpLinkService) pingFriendsOnce() {
 }
 
 func (s *WarpLinkService) handleFriendPingHTTP(w http.ResponseWriter, _ *http.Request) {
+	gpu, res := engine.PrimaryGPUAndMode()
 	s.mu.RLock()
 	resp := FriendPingResponse{
 		DeviceID:   s.cfg.DeviceID(),
@@ -334,10 +349,84 @@ func (s *WarpLinkService) handleFriendPingHTTP(w http.ResponseWriter, _ *http.Re
 		Version:    AppVersion,
 		RoomActive: s.roomActive,
 		Hosting:    s.hosting,
+		GPU:        gpu,
+		Resolution: res,
+		HasPreview: s.cfg.SharePreview,
 	}
 	s.mu.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *WarpLinkService) getSelfPreviewBytes() []byte {
+	s.mu.RLock()
+	if len(s.previewCache) > 0 && time.Since(s.previewCacheAt) < 15*time.Second {
+		cp := make([]byte, len(s.previewCache))
+		copy(cp, s.previewCache)
+		s.mu.RUnlock()
+		return cp
+	}
+	s.mu.RUnlock()
+
+	data, err := engine.CaptureScreenPreviewJPEG(480, 270)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	s.previewCache = make([]byte, len(data))
+	copy(s.previewCache, data)
+	s.previewCacheAt = time.Now()
+	s.mu.Unlock()
+	return data
+}
+
+func (s *WarpLinkService) handleFriendPreviewHTTP(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	allowed := s.cfg.SharePreview
+	s.mu.RUnlock()
+	if !allowed {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	data := s.getSelfPreviewBytes()
+	if len(data) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+// GetSelfPreview returns a cached 480x270 JPEG data URL of the local primary monitor.
+func (s *WarpLinkService) GetSelfPreview() string {
+	data := s.getSelfPreviewBytes()
+	if len(data) == 0 {
+		return ""
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// GetFriendPreview fetches a friend's 16:9 screen thumbnail over Radmin HTTP (:8080/api/friend/preview).
+func (s *WarpLinkService) GetFriendPreview(friendID string) string {
+	f, ok := s.findFriendByID(friendID)
+	if !ok || f.RadminIP == "" {
+		return ""
+	}
+	cli := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := cli.Get(fmt.Sprintf("http://%s:8080/api/friend/preview", f.RadminIP))
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil || len(raw) < 128 {
+		return ""
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw)
 }
 
 func (s *WarpLinkService) handleFriendInviteHTTP(w http.ResponseWriter, r *http.Request) {

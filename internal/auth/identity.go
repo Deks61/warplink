@@ -50,11 +50,13 @@ type Config struct {
 	HostBasePort    int          `json:"host_base_port"`
 	HostEngineMode  string       `json:"host_engine_mode"` // "auto" | "apollo" | "sunshine"
 	HostAppName     string       `json:"host_app_name"`    // default "Desktop"
-	PreferRelay          bool         `json:"prefer_relay"`
-	EchoCancelDiscord    bool         `json:"echo_cancel_discord"`
-	EchoCancelConfigured bool         `json:"echo_cancel_configured"`
-	OverlayHotkey        string       `json:"overlay_hotkey,omitempty"`
-	Stream               StreamPreset `json:"stream"`
+	PreferRelay            bool         `json:"prefer_relay"`
+	EchoCancelDiscord      bool         `json:"echo_cancel_discord"`
+	EchoCancelConfigured   bool         `json:"echo_cancel_configured"`
+	SharePreview           bool         `json:"share_preview"`
+	SharePreviewConfigured bool         `json:"share_preview_configured"`
+	OverlayHotkey          string       `json:"overlay_hotkey,omitempty"`
+	Stream                 StreamPreset `json:"stream"`
 	ApolloAdminUser string       `json:"apollo_admin_user"`
 	ApolloAdminPass string       `json:"apollo_admin_pass"`
 	configPath      string
@@ -123,9 +125,11 @@ func LoadOrCreate(path string) (*Config, error) {
 		HostBasePort:         48200,
 		HostEngineMode:       "auto",
 		HostAppName:          "Desktop",
-		EchoCancelDiscord:    true,
-		EchoCancelConfigured: true,
-		Stream:               DefaultStreamPreset(),
+		EchoCancelDiscord:      true,
+		EchoCancelConfigured:   true,
+		SharePreview:           true,
+		SharePreviewConfigured: true,
+		Stream:                 DefaultStreamPreset(),
 		ApolloAdminUser: "warplink",
 		ApolloAdminPass: hex.EncodeToString(passBuf[:]),
 		configPath:      path,
@@ -154,6 +158,11 @@ func (c *Config) normalize() bool {
 	if !c.EchoCancelConfigured {
 		c.EchoCancelDiscord = true
 		c.EchoCancelConfigured = true
+		changed = true
+	}
+	if !c.SharePreviewConfigured {
+		c.SharePreview = true
+		c.SharePreviewConfigured = true
 		changed = true
 	}
 	if c.OverlayHotkey == "" {

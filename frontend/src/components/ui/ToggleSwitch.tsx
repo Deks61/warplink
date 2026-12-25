@@ -4,21 +4,9 @@ interface ToggleSwitchProps {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
-  accent?: 'emerald' | 'crimson' | 'indigo';
 }
 
-const ACCENT_BG = {
-  emerald: 'bg-emerald border-emerald/70',
-  crimson: 'bg-crimson border-crimson/70',
-  indigo: 'bg-indigo border-indigo/70',
-};
-
-export function ToggleSwitch({
-  checked,
-  onChange,
-  disabled = false,
-  accent = 'emerald',
-}: ToggleSwitchProps) {
+export function ToggleSwitch({ checked, onChange, disabled = false }: ToggleSwitchProps) {
   return (
     <button
       type="button"
@@ -26,15 +14,17 @@ export function ToggleSwitch({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative w-9 h-5 rounded-full border transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
-        checked ? ACCENT_BG[accent] : 'bg-void border-hairlineStrong hover:border-ash'
+      className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+        checked
+          ? 'bg-[#4C82FB] border-[#4C82FB]'
+          : 'bg-[#0E1014] border-white/[0.14] hover:border-white/[0.25]'
       }`}
     >
       <motion.span
         layout
-        transition={{ type: 'spring', stiffness: 560, damping: 32 }}
-        className={`block w-3.5 h-3.5 rounded-full shadow-sm absolute top-[2px] ${
-          checked ? 'left-[18px] bg-[#06120c]' : 'left-[2px] bg-mute'
+        transition={{ duration: 0.14, ease: [0.25, 1, 0.5, 1] }}
+        className={`block w-4 h-4 rounded-full bg-white shadow-sm absolute top-[3px] ${
+          checked ? 'left-[22px]' : 'left-[3px]'
         }`}
       />
     </button>
@@ -46,21 +36,20 @@ interface ToggleRowProps {
   desc?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
-  accent?: 'emerald' | 'crimson' | 'indigo';
 }
 
-export function ToggleRow({ label, desc, checked, onChange, accent = 'emerald' }: ToggleRowProps) {
+export function ToggleRow({ label, desc, checked, onChange }: ToggleRowProps) {
   return (
     <div
       onClick={() => onChange(!checked)}
-      className="flex items-center justify-between gap-3 rounded-lg bg-void/60 border border-hairline hover:border-hairlineStrong px-3 py-2.5 cursor-pointer transition-colors"
+      className="flex items-center justify-between gap-4 py-3 cursor-pointer"
     >
       <div className="min-w-0">
-        <div className="text-xs font-medium text-ink truncate">{label}</div>
-        {desc && <div className="text-[11px] text-mute leading-snug mt-0.5">{desc}</div>}
+        <div className="text-[15px] font-medium text-ink">{label}</div>
+        {desc && <div className="text-[13px] text-mute leading-snug mt-0.5">{desc}</div>}
       </div>
       <div onClick={(e) => e.stopPropagation()}>
-        <ToggleSwitch checked={checked} onChange={onChange} accent={accent} />
+        <ToggleSwitch checked={checked} onChange={onChange} />
       </div>
     </div>
   );

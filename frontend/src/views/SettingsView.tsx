@@ -1,32 +1,43 @@
 import { useEffect, useState } from 'react';
-import { Copy, Layers, Monitor, Save, Sparkles, Wifi } from 'lucide-react';
+import { CheckCircle2, Copy, Download, RefreshCw, Save, Terminal, Wifi, XCircle } from 'lucide-react';
 import { AppAPI, hasWailsRuntime } from '../api';
-import type { DisplayInfo, SettingsDTO } from '../types';
-import { GlareCard, MagneticButton } from '../components/fx';
+import type { AppSnapshot, DisplayInfo, SettingsDTO } from '../types';
 import { CustomSelect, Field, SectionTitle, ToggleRow } from '../components/ui';
 
 interface SettingsViewProps {
+  snap: AppSnapshot;
   draft: SettingsDTO;
   setDraft: (next: SettingsDTO) => void;
   busy: string | null;
   onSave: () => void;
   onTestPing: () => void;
   onCopyToken: () => void;
+  onRegenerateToken: () => void;
+  onToggleLogs: () => void;
+  onInstallMoonlight: () => void;
+  onInstallApollo: () => void;
+  onInstallSunshine: () => void;
 }
 
 const QUICK_PRESETS = [
-  { id: 'esports', label: 'Киберспорт 1080p120', resolution: '1920x1080', fps: 120, bitrate_kbps: 35000 },
-  { id: 'crisp', label: 'Чёткий 1440p60', resolution: '2560x1440', fps: 60, bitrate_kbps: 40000 },
-  { id: 'eco', label: 'Эконом 720p60', resolution: '1280x720', fps: 60, bitrate_kbps: 12000 },
+  { id: 'esports', label: '1080p · 120 FPS', resolution: '1920x1080', fps: 120, bitrate_kbps: 35000 },
+  { id: 'crisp', label: '1440p · 60 FPS', resolution: '2560x1440', fps: 60, bitrate_kbps: 40000 },
+  { id: 'eco', label: '720p · 60 FPS', resolution: '1280x720', fps: 60, bitrate_kbps: 12000 },
 ];
 
 export function SettingsView({
+  snap,
   draft,
   setDraft,
   busy,
   onSave,
   onTestPing,
   onCopyToken,
+  onRegenerateToken,
+  onToggleLogs,
+  onInstallMoonlight,
+  onInstallApollo,
+  onInstallSunshine,
 }: SettingsViewProps) {
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [selectedDisplay, setSelectedDisplay] = useState('');
@@ -56,79 +67,59 @@ export function SettingsView({
     setDraft({ ...draft, stream: { ...draft.stream, [k]: v } });
   };
 
+  const rt = snap.runtime;
+
   return (
-    <div className="space-y-5">
+    <div className="max-w-[820px] mx-auto space-y-6 pb-4">
       <SectionTitle
-        eyebrow="Configuration"
-        title="Опции"
-        desc="Сеть, сигналинг и параметры стрима Moonlight с кастомными контролами."
+        title="Настройки"
+        desc="Приватность, качество стрима, звук, игровой оверлей и компоненты"
+        right={
+          <button
+            type="button"
+            disabled={busy === 'save'}
+            onClick={onSave}
+            className="btn-primary h-10 px-5 rounded-xl text-[14px] font-semibold flex items-center gap-2"
+          >
+            <Save className="w-4 h-4" />
+            {busy === 'save' ? 'Сохранение...' : 'Сохранить'}
+          </button>
+        }
       />
 
-      {/* Network & Signaling */}
-      <GlareCard tilt={false} className="p-5 space-y-4">
-        <div className="text-sm font-semibold text-ink">Сеть и сервер сигналинга</div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label="Имя этого ПК">
-            <input
-              value={draft.device_name}
-              onChange={(e) => setDraft({ ...draft, device_name: e.target.value })}
-              className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono"
-            />
-          </Field>
-          <Field label="Базовый порт Apollo (по умолч. 48200)">
-            <input
-              type="number"
-              value={draft.host_base_port}
-              onChange={(e) => setDraft({ ...draft, host_base_port: Number(e.target.value) || 48200 })}
-              className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono"
-            />
-          </Field>
-        </div>
-
-        <Field label="Адрес сервера сигналинга (WS / WSS)">
-          <div className="flex gap-2">
-            <input
-              value={draft.server_url}
-              onChange={(e) => setDraft({ ...draft, server_url: e.target.value })}
-              className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono"
-            />
-            <MagneticButton variant="ghost" onClick={onTestPing} disabled={busy === 'ping'} className="px-3.5 py-2 text-xs">
-              <Wifi className="w-3.5 h-3.5" />
-              Пинг
-            </MagneticButton>
-          </div>
-        </Field>
-
-        <Field label="Токен владельца">
-          <div className="flex gap-2">
-            <input
-              readOnly
-              value={draft.owner_token}
-              className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono text-body"
-            />
-            <button
-              type="button"
-              onClick={onCopyToken}
-              className="px-3 rounded-lg bg-elevated hover:bg-white/10 border border-hairline text-body hover:text-ink transition-colors"
-            >
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </Field>
-
+      {/* General & Privacy */}
+      <div className="panel-card rounded-2xl px-5 py-2 divide-y divide-white/[0.06]">
         <ToggleRow
-          label="Принудительный релей (обход жёсткого NAT/DPI)"
-          desc="Отключает P2P hole-punching и пускает трафик сразу через VPS-релей"
-          checked={draft.prefer_relay}
-          onChange={(v) => setDraft({ ...draft, prefer_relay: v })}
-          accent="indigo"
+          label="Живое превью экрана для друзей"
+          desc="Показывать миниатюру рабочего стола 16:9 на карточке твоего ПК"
+          checked={draft.share_preview}
+          onChange={(v) => setDraft({ ...draft, share_preview: v })}
         />
-      </GlareCard>
+        <ToggleRow
+          label="Не передавать звук Discord и Telegram"
+          desc="Друзья слышат только игру и систему — без собственного эха"
+          checked={draft.echo_cancel_discord}
+          onChange={(v) => setDraft({ ...draft, echo_cancel_discord: v })}
+        />
+        <ToggleRow
+          label="Анимация логотипа при запуске (2.5с)"
+          desc="Плавный экран приветствия при старте WarpLink"
+          checked={splashEnabled}
+          onChange={(v) => {
+            setSplashEnabled(v);
+            try {
+              window.localStorage.setItem('warplink_skip_splash', v ? '0' : '1');
+            } catch {
+              /* ignore */
+            }
+          }}
+        />
+      </div>
 
       {/* Stream Quality */}
-      <GlareCard tilt={false} className="p-5 space-y-4">
+      <div className="panel-card rounded-2xl p-5 space-y-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="text-sm font-semibold text-ink">Качество стрима (Moonlight)</div>
+          <div className="text-[16px] font-semibold text-white">Качество стрима</div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {QUICK_PRESETS.map((p) => (
               <button
@@ -145,30 +136,29 @@ export function SettingsView({
                     },
                   })
                 }
-                className="px-2.5 py-1 rounded-full text-[10.5px] font-mono bg-void hover:bg-emerald/15 border border-hairline hover:border-emerald/40 text-mute hover:text-emerald flex items-center gap-1 transition-colors"
+                className="btn-secondary h-8 px-3 rounded-lg text-[12.5px] font-medium"
               >
-                <Sparkles className="w-2.5 h-2.5" />
                 {p.label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Field label="Разрешение">
             <CustomSelect
               value={draft.stream.resolution}
               onChange={(v) => updateStream('resolution', v)}
               options={[
                 { value: '1280x720', label: '1280×720 (HD)' },
-                { value: '1920x1080', label: '1920×1080 (FHD)' },
+                { value: '1920x1080', label: '1920×1080 (Full HD)' },
                 { value: '2560x1440', label: '2560×1440 (2K)' },
                 { value: '3840x2160', label: '3840×2160 (4K)' },
               ]}
             />
           </Field>
 
-          <Field label="FPS">
+          <Field label="Частота кадров">
             <CustomSelect
               value={draft.stream.fps}
               onChange={(v) => updateStream('fps', Number(v))}
@@ -187,7 +177,7 @@ export function SettingsView({
               type="number"
               value={draft.stream.bitrate_kbps}
               onChange={(e) => updateStream('bitrate_kbps', Number(e.target.value) || 25000)}
-              className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono"
+              className="w-full input-field h-10 rounded-xl px-3.5 text-[14px] font-mono"
             />
           </Field>
 
@@ -216,35 +206,34 @@ export function SettingsView({
             />
           </Field>
 
-          <Field label="Движок хоста">
+          <Field label="Хоткей оверлея (HUD)">
             <CustomSelect
-              value={draft.host_engine_mode}
-              onChange={(v) => setDraft({ ...draft, host_engine_mode: v })}
+              value={draft.overlay_hotkey || 'ctrl+shift+o'}
+              onChange={(v) => setDraft({ ...draft, overlay_hotkey: v })}
               options={[
-                { value: 'auto', label: 'Авто (Apollo → Sunshine)' },
-                { value: 'apollo', label: 'Только Apollo' },
-                { value: 'sunshine', label: 'Только Sunshine' },
+                { value: 'ctrl+shift+o', label: 'Ctrl + Shift + O' },
+                { value: 'shift+tab', label: 'Shift + Tab' },
               ]}
             />
           </Field>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+        <div className="divide-y divide-white/[0.06] pt-1">
           <ToggleRow
             label="Мульти-геймпад"
-            desc="Несколько виртуальных контроллеров"
+            desc="Поддержка нескольких виртуальных контроллеров для локального коопа"
             checked={draft.stream.multi_controller}
             onChange={(v) => updateStream('multi_controller', v)}
           />
           <ToggleRow
-            label="Абсолютная мышь (рабочий стол / ИИ)"
-            desc="Прямые координаты курсора 1:1"
+            label="Абсолютная мышь (рабочий стол)"
+            desc="Прямое позиционирование курсора 1:1"
             checked={draft.stream.absolute_mouse}
             onChange={(v) => updateStream('absolute_mouse', v)}
           />
           <ToggleRow
-            label="Оверлей FPS Moonlight"
-            desc="Статистика кадров и задержки"
+            label="Статистика FPS Moonlight"
+            desc="Оверлей задержки и потерь пакетов поверх видео"
             checked={draft.stream.performance_overlay}
             onChange={(v) => updateStream('performance_overlay', v)}
           />
@@ -255,99 +244,188 @@ export function SettingsView({
             onChange={(v) => updateStream('hdr', v)}
           />
         </div>
-      </GlareCard>
+      </div>
 
-      {/* SudoVDA Virtual Display & Game HUD Overlay */}
-      <GlareCard tilt={false} className="p-5 space-y-4">
-        <div className="text-sm font-semibold text-ink flex items-center gap-2">
-          <Monitor className="w-4 h-4 text-emerald" />
-          Монитор, виртуальный дисплей (SudoVDA) и игровой HUD
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label="Хоткей интерактивного HUD">
+      {/* Display, SudoVDA & Overlay HUD */}
+      <div className="panel-card rounded-2xl p-5 space-y-4">
+        <div className="text-[16px] font-semibold text-white">Монитор, виртуальный экран и оверлей</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+          <Field label="Монитор для трансляции">
             <CustomSelect
-              value={draft.overlay_hotkey || 'ctrl+shift+o'}
-              onChange={(v) => setDraft({ ...draft, overlay_hotkey: v })}
+              value={selectedDisplay || 'default'}
+              onChange={(v) => setSelectedDisplay(v === 'default' ? '' : v)}
               options={[
-                { value: 'ctrl+shift+o', label: 'Ctrl + Shift + O (не мешает Steam)' },
-                { value: 'shift+tab', label: 'Shift + Tab (как в Steam)' },
+                { value: 'default', label: 'Основной монитор' },
+                ...displays.map((d) => ({
+                  value: d.id,
+                  label: `${d.name}${d.primary ? ' ★' : ''}`,
+                })),
               ]}
             />
           </Field>
-          <Field label="Монитор хоста (Apollo output_name)">
-            <div className="flex gap-2">
-              <CustomSelect
-                className="flex-1"
-                value={selectedDisplay || 'default'}
-                onChange={(v) => setSelectedDisplay(v === 'default' ? '' : v)}
-                options={[
-                  { value: 'default', label: 'По умолчанию' },
-                  ...displays.map((d) => ({
-                    value: d.id,
-                    label: `${d.name}${d.primary ? ' ★' : ''}${d.resolution ? ` (${d.resolution})` : ''}`,
-                  })),
-                ]}
-              />
-              <MagneticButton
-                variant="ghost"
-                onClick={() => void AppAPI.setHostDisplay(selectedDisplay)}
-                className="px-3 text-xs shrink-0"
-              >
-                Применить
-              </MagneticButton>
-            </div>
-          </Field>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void AppAPI.setHostDisplay(selectedDisplay)}
+              className="btn-secondary h-10 px-4 rounded-xl text-[13.5px] font-medium"
+            >
+              Применить монитор
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !hudVisible;
+                setHudVisible(next);
+                void AppAPI.setOverlayVisible(next);
+              }}
+              className={hudVisible ? 'btn-live h-10 px-4 rounded-xl text-[13.5px] font-semibold' : 'btn-secondary h-10 px-4 rounded-xl text-[13.5px] font-medium'}
+            >
+              {hudVisible ? 'Скрыть HUD' : 'Показать HUD'}
+            </button>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <MagneticButton
-            variant="ghost"
+          <button
+            type="button"
             onClick={() => void AppAPI.setVirtualDisplayMode(true, false)}
-            className="px-3.5 py-2 text-xs"
+            className="btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium"
           >
-            <Layers className="w-3.5 h-3.5 text-emerald" />
             Включить виртуальный экран (SudoVDA)
-          </MagneticButton>
-          <MagneticButton
-            variant="ghost"
+          </button>
+          <button
+            type="button"
             onClick={() => void AppAPI.setVirtualDisplayMode(false, false)}
-            className="px-3.5 py-2 text-xs"
+            className="btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium"
           >
             Выключить SudoVDA
-          </MagneticButton>
-          <MagneticButton
-            variant={hudVisible ? 'crimson' : 'indigo'}
-            onClick={() => {
-              const next = !hudVisible;
-              setHudVisible(next);
-              void AppAPI.setOverlayVisible(next);
-            }}
-            className="px-3.5 py-2 text-xs"
-          >
-            {hudVisible ? 'Скрыть игровой HUD' : 'Показать игровой HUD'}
-          </MagneticButton>
+          </button>
         </div>
-        <ToggleRow
-          label="Анимация логотипа при запуске (2.5с)"
-          desc="Красивый splash-экран с отрисовкой Warp-Link W, свечением и перелётом в шапку"
-          checked={splashEnabled}
-          onChange={(v) => {
-            setSplashEnabled(v);
-            try {
-              window.localStorage.setItem('warplink_skip_splash', v ? '0' : '1');
-            } catch {
-              /* ignore */
-            }
-          }}
-          accent="emerald"
-        />
-      </GlareCard>
-
-      <div className="flex justify-end">
-        <MagneticButton variant="emerald" disabled={busy === 'save'} onClick={onSave} className="px-6 py-2.5 text-xs">
-          <Save className="w-4 h-4" />
-          {busy === 'save' ? 'Сохраняю...' : 'Сохранить настройки'}
-        </MagneticButton>
       </div>
+
+      {/* Engine Components (Moonlight / Apollo / Sunshine) */}
+      <div className="panel-card rounded-2xl p-5 space-y-3">
+        <div className="text-[16px] font-semibold text-white">Компоненты стриминга</div>
+        <div className="divide-y divide-white/[0.06]">
+          {[
+            { name: 'Moonlight Portable', ok: rt.moonlight_installed, key: 'moonlight', onClick: onInstallMoonlight },
+            { name: 'Apollo Host', ok: rt.apollo_installed, key: 'apollo', onClick: onInstallApollo },
+            { name: 'Sunshine Portable', ok: rt.sunshine_installed, key: 'sunshine', onClick: onInstallSunshine },
+          ].map((item) => (
+            <div key={item.key} className="py-3 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 text-[14px]">
+                {item.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#46C46E]" />
+                ) : (
+                  <XCircle className="w-4 h-4 text-ash" />
+                )}
+                <span className="font-medium text-ink">{item.name}</span>
+              </div>
+              <button
+                type="button"
+                disabled={busy === item.key}
+                onClick={item.onClick}
+                className="btn-secondary h-8 px-3 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {busy === item.key ? 'Установка...' : item.ok ? 'Переустановить' : 'Установить'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Advanced Technical Details (tucked away cleanly!) */}
+      <details className="panel-card rounded-2xl p-5">
+        <summary className="cursor-pointer text-[14.5px] font-medium text-body hover:text-white select-none">
+          Расширенные параметры сети и отладка (для профи)
+        </summary>
+        <div className="mt-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Имя этого ПК">
+              <input
+                value={draft.device_name}
+                onChange={(e) => setDraft({ ...draft, device_name: e.target.value })}
+                className="w-full input-field h-10 rounded-xl px-3.5 text-[14px]"
+              />
+            </Field>
+            <Field label="Порт хоста Apollo (по умолчанию 48200)">
+              <input
+                type="number"
+                value={draft.host_base_port}
+                onChange={(e) => setDraft({ ...draft, host_base_port: Number(e.target.value) || 48200 })}
+                className="w-full input-field h-10 rounded-xl px-3.5 text-[14px] font-mono"
+              />
+            </Field>
+          </div>
+
+          <Field label="Адрес сервера сигналинга">
+            <div className="flex gap-2">
+              <input
+                value={draft.server_url}
+                onChange={(e) => setDraft({ ...draft, server_url: e.target.value })}
+                className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13.5px] font-mono"
+              />
+              <button
+                type="button"
+                disabled={busy === 'ping'}
+                onClick={onTestPing}
+                className="btn-secondary h-10 px-4 rounded-xl text-[13px] font-medium flex items-center gap-1.5"
+              >
+                <Wifi className="w-4 h-4" />
+                Пинг
+              </button>
+            </div>
+          </Field>
+
+          <Field label="Токен владельца (для связки своих ПК)">
+            <div className="flex gap-2">
+              <input
+                readOnly
+                value={draft.owner_token}
+                className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13px] font-mono text-mute"
+              />
+              <button
+                type="button"
+                onClick={onCopyToken}
+                className="btn-secondary h-10 px-3 rounded-xl"
+                title="Копировать"
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={busy === 'regen'}
+                onClick={onRegenerateToken}
+                className="btn-secondary h-10 px-3 rounded-xl"
+                title="Сбросить токен"
+              >
+                <RefreshCw className={`w-4 h-4 ${busy === 'regen' ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </Field>
+
+          <ToggleRow
+            label="Принудительный релей"
+            desc="Отключает P2P hole-punching и пускает трафик через сервер-релей"
+            checked={draft.prefer_relay}
+            onChange={(v) => setDraft({ ...draft, prefer_relay: v })}
+          />
+
+          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[12.5px] font-mono text-ash">
+            <span>
+              Узел: {snap.local_server.running ? snap.local_server.public_ip : 'выкл.'} • Паника: Ctrl+Alt+Z
+            </span>
+            <button
+              type="button"
+              onClick={onToggleLogs}
+              className="btn-secondary h-8 px-3 rounded-lg text-[12px] font-sans flex items-center gap-1.5"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              Журнал событий
+            </button>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

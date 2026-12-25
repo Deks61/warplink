@@ -111,6 +111,7 @@ export interface SettingsDTO {
   host_app_name: string;
   prefer_relay: boolean;
   echo_cancel_discord: boolean;
+  share_preview: boolean;
   overlay_hotkey?: string;
   stream: StreamPreset;
 }
@@ -194,6 +195,9 @@ export interface FriendLiveStatus extends Friend {
   version?: string;
   room_active: boolean;
   hosting: boolean;
+  gpu?: string;
+  resolution?: string;
+  has_preview?: boolean;
 }
 
 export interface FriendInvitePayload {
@@ -270,4 +274,6 @@ export interface AppSnapshot {
   echo_cancel: EchoCancelStatus;
   runtime: RuntimeStatus;
   settings: SettingsDTO;
+  self_gpu?: string;
+  self_resolution?: string;
 }

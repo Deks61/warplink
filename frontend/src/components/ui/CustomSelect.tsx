@@ -16,9 +16,6 @@ interface CustomSelectProps<T extends string | number> {
   disabled?: boolean;
 }
 
-/**
- * Spatial Obsidian glass dropdown replacing native WebView2 <select> menus.
- */
 export function CustomSelect<T extends string | number>({
   value,
   options,
@@ -54,14 +51,14 @@ export function CustomSelect<T extends string | number>({
         type="button"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full input-field rounded-lg px-3 py-2 text-xs text-ink flex items-center justify-between gap-2 transition-all disabled:opacity-45 ${
-          open ? 'border-emerald/55 ring-2 ring-emerald/15' : ''
+        className={`w-full input-field rounded-xl px-3.5 h-10 text-[13.5px] text-ink flex items-center justify-between gap-2 disabled:opacity-45 ${
+          open ? 'border-accent ring-2 ring-accent/20' : ''
         }`}
       >
         <span className="truncate">{selected?.label ?? String(value)}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-mute shrink-0 transition-transform duration-200 ${
-            open ? 'rotate-180 text-emerald' : ''
+          className={`w-4 h-4 text-mute shrink-0 transition-transform duration-150 ${
+            open ? 'rotate-180 text-accent' : ''
           }`}
         />
       </button>
@@ -69,11 +66,11 @@ export function CustomSelect<T extends string | number>({
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-            className="absolute z-50 left-0 right-0 mt-1.5 rounded-xl bg-surface/95 backdrop-blur-xl border border-hairlineStrong shadow-glass p-1 max-h-56 overflow-y-auto"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.13 }}
+            className="absolute z-50 left-0 right-0 mt-1.5 rounded-xl bg-[#1C2029] border border-white/[0.12] shadow-2xl p-1 max-h-60 overflow-y-auto"
           >
             {options.map((opt) => {
               const isSelected = opt.value === value;
@@ -85,17 +82,17 @@ export function CustomSelect<T extends string | number>({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                  className={`w-full px-3 py-2 rounded-lg text-left text-[13.5px] flex items-center justify-between gap-2 transition-colors ${
                     isSelected
-                      ? 'bg-emerald/15 text-emerald font-medium'
-                      : 'text-body hover:bg-white/[0.06] hover:text-ink'
+                      ? 'bg-accent/18 text-white font-medium'
+                      : 'text-body hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="truncate">{opt.label}</div>
-                    {opt.hint && <div className="text-[10px] text-ash truncate">{opt.hint}</div>}
+                    {opt.hint && <div className="text-[12px] text-ash truncate">{opt.hint}</div>}
                   </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  {isSelected && <Check className="w-4 h-4 text-accent shrink-0" />}
                 </button>
               );
             })}

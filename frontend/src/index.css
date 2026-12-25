@@ -9,10 +9,10 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #07080a;
-    color: #f4f4f6;
+    background-color: #0e1014;
+    color: #f2f4f8;
     font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    font-feature-settings: 'ss03', 'calt', 'kern', 'liga';
+    font-size: 14px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow: hidden;
@@ -34,158 +34,144 @@
   -webkit-app-region: no-drag;
 }
 
-/* Spatial Obsidian / Liquid Glass surfaces (Apple + Raycast inspired) */
-.hud-card,
-.liquid-glass {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.008) 100%),
-    rgba(14, 16, 21, 0.72);
+/* Calm elevated desktop cards (Parsec + Discord + NVIDIA App) */
+.pc-card {
+  background: #181b22;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: transform 160ms cubic-bezier(0.25, 1, 0.5, 1), border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.pc-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.panel-card {
+  background: #181b22;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.65);
+}
+
+.btn-primary {
+  background: #4c82fb;
+  color: #ffffff;
+  box-shadow: 0 2px 10px -2px rgba(76, 130, 251, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: background-color 140ms ease, transform 100ms ease, box-shadow 140ms ease;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #5d8ffc;
+}
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.075);
+  color: #f1f3f7;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.02),
-    0 18px 44px -22px rgba(0, 0, 0, 0.92);
-  backdrop-filter: blur(24px) saturate(145%);
-  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.btn-secondary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+.btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
-.liquid-specular {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 99, 99, 0.55) 28%,
-    rgba(99, 102, 241, 0.65) 50%,
-    rgba(62, 207, 142, 0.55) 72%,
-    transparent 100%
-  );
+.btn-live {
+  background: #e5484d;
+  color: #ffffff;
+  box-shadow: 0 2px 10px -2px rgba(229, 72, 77, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  transition: background-color 140ms ease, transform 100ms ease;
 }
-
-.hud-pill {
-  background: rgba(13, 14, 19, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 12px 32px -12px rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+.btn-live:hover:not(:disabled) {
+  background: #ee585d;
 }
-
-.hud-grid-bg {
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: 40px 40px;
-  mask-image: radial-gradient(ellipse 80% 65% at 50% 0%, #000 30%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 0%, #000 30%, transparent 100%);
+.btn-live:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .input-field {
-  background-color: rgba(7, 8, 10, 0.88);
-  border: 1px solid #242728;
-  color: #f4f4f6;
+  background-color: #0e1014;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f2f4f8;
   outline: none;
-  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-
 .input-field:hover {
-  border-color: #34383d;
+  border-color: rgba(255, 255, 255, 0.18);
 }
-
 .input-field:focus {
-  border-color: rgba(62, 207, 142, 0.55);
-  box-shadow: 0 0 0 3px rgba(62, 207, 142, 0.14);
+  border-color: #4c82fb;
+  box-shadow: 0 0 0 3px rgba(76, 130, 251, 0.18);
 }
 
-/* Fallback CSS Aurora when WebGL2 is unavailable */
-@keyframes aurora-css-1 {
-  0%,
-  100% {
-    transform: translate3d(-6%, -8%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(8%, 5%, 0) scale(1.1);
-  }
+/* Parsec-style permission icon buttons (Gamepad / Keyboard / Mouse) */
+.perm-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  transition: all 140ms ease;
+}
+.perm-icon-btn.on {
+  background: rgba(59, 165, 93, 0.18);
+  border-color: rgba(59, 165, 93, 0.42);
+  color: #46c46e;
+}
+.perm-icon-btn.on:hover:not(:disabled) {
+  background: rgba(59, 165, 93, 0.28);
+}
+.perm-icon-btn.off {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #6b7280;
+}
+.perm-icon-btn.off:hover:not(:disabled) {
+  color: #d0d5e0;
+  background: rgba(255, 255, 255, 0.09);
+}
+.perm-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
-@keyframes aurora-css-2 {
-  0%,
-  100% {
-    transform: translate3d(8%, 4%, 0) scale(1.06);
-  }
-  50% {
-    transform: translate3d(-10%, -5%, 0) scale(0.96);
-  }
+/* Calm fallback wallpapers for 16:9 computer preview cards */
+.preview-desktop-self {
+  background:
+    radial-gradient(circle at 22% 28%, rgba(76, 130, 251, 0.3), transparent 52%),
+    radial-gradient(circle at 78% 70%, rgba(56, 189, 248, 0.18), transparent 55%),
+    linear-gradient(135deg, #101626 0%, #161f36 48%, #0e1320 100%);
+}
+.preview-desktop-friend {
+  background:
+    radial-gradient(circle at 72% 26%, rgba(245, 158, 11, 0.24), transparent 48%),
+    radial-gradient(circle at 28% 72%, rgba(239, 68, 68, 0.16), transparent 52%),
+    linear-gradient(135deg, #19151b 0%, #231c24 50%, #121217 100%);
+}
+.preview-desktop-alt {
+  background:
+    radial-gradient(circle at 30% 35%, rgba(59, 165, 93, 0.22), transparent 52%),
+    linear-gradient(135deg, #11191a 0%, #172325 55%, #0f1317 100%);
+}
+.preview-desktop-offline {
+  background: linear-gradient(135deg, #14161c 0%, #1a1d25 100%);
 }
 
-@keyframes shimmer-sweep {
-  0% {
-    transform: translate3d(-130%, 0, 0) skewX(-20deg);
-  }
-  55%,
-  100% {
-    transform: translate3d(260%, 0, 0) skewX(-20deg);
-  }
-}
-
-@keyframes pulse-ring {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(2.1);
-    opacity: 0;
-  }
-}
-
-@keyframes shiny-text-sweep {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.shiny-text {
-  background-image: linear-gradient(
-    110deg,
-    #f4f4f6 35%,
-    #ffffff 48%,
-    #9df2cc 52%,
-    #f4f4f6 65%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shiny-text-sweep 3.2s linear infinite;
-}
-
-.animate-aurora-css-1 {
-  animation: aurora-css-1 20s ease-in-out infinite;
-}
-
-.animate-aurora-css-2 {
-  animation: aurora-css-2 26s ease-in-out infinite;
-}
-
-.animate-shimmer-sweep {
-  animation: shimmer-sweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.animate-pulse-ring {
-  animation: pulse-ring 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-aurora-css-1,
-  .animate-aurora-css-2,
-  .animate-shimmer-sweep,
-  .animate-pulse-ring {
-    animation: none !important;
-  }
-}
-
-/* Slim obsidian scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -194,9 +180,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #242728;
-  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #34383d;
+  background: rgba(255, 255, 255, 0.22);
 }

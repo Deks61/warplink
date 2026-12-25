@@ -134,6 +134,10 @@ export const AppAPI = {
     call<void>('SetVirtualDisplayMode', enabled, resetPersistence),
   setOverlayVisible: (visible: boolean) => call<void>('SetOverlayVisible', visible),
   setOverlayInteractive: (interactive: boolean) => call<void>('SetOverlayInteractive', interactive),
+
+  // Live 16:9 screen previews
+  getSelfPreview: () => call<string>('GetSelfPreview'),
+  getFriendPreview: (friendId: string) => call<string>('GetFriendPreview', friendId),
 };
 
 export function onEvent<T>(event: string, cb: (data: T) => void): () => void {

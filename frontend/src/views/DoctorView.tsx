@@ -1,6 +1,5 @@
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert, Stethoscope, Wrench, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, Wrench, XCircle } from 'lucide-react';
 import type { DoctorReport } from '../types';
-import { GlareCard, MagneticButton, SlidingNumber } from '../components/fx';
 import { SectionTitle } from '../components/ui';
 
 interface DoctorViewProps {
@@ -15,80 +14,101 @@ export function DoctorView({ report, busy, onRun, onFix, onFixAll }: DoctorViewP
   const fixable = report?.checks.filter((c) => c.status !== 'ok' && c.can_auto_fix).length || 0;
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-[820px] mx-auto space-y-6">
       <SectionTitle
-        eyebrow="System Diagnostics"
-        title="Диагност (Doctor)"
-        desc="Проверяет Radmin VPN, Firewall, Zapret, порты Apollo, Moonlight.ini, драйверы и звук."
+        title="Диагностика системы"
+        desc="Проверка сети, брандмауэра, Zapret, драйверов и изоляции звука в один клик"
         right={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {report && (
-              <div className="px-3 py-1.5 rounded-lg bg-card border border-hairline text-xs font-mono flex items-center gap-1.5">
-                <SlidingNumber value={report.ok_count} className="text-emerald font-semibold" />
-                <span className="text-ash">/ {report.total_count} OK</span>
-              </div>
+              <span className="text-[13px] font-medium px-3 py-1.5 rounded-lg bg-[#181B22] border border-white/[0.08] text-body">
+                <span className="text-[#46C46E] font-semibold">{report.ok_count}</span> / {report.total_count} в порядке
+              </span>
             )}
-            <MagneticButton variant="ghost" disabled={busy === 'doc-run'} onClick={onRun} className="px-3 py-1.5 text-xs">
-              <RefreshCw className={`w-3.5 h-3.5 ${busy === 'doc-run' ? 'animate-spin' : ''}`} />
+            <button
+              type="button"
+              disabled={busy === 'doc-run'}
+              onClick={onRun}
+              className="btn-secondary h-10 px-4 rounded-xl text-[14px] font-medium flex items-center gap-2"
+            >
+              <RefreshCw className={`w-4 h-4 ${busy === 'doc-run' ? 'animate-spin' : ''}`} />
               Проверить
-            </MagneticButton>
+            </button>
             {fixable > 0 && (
-              <MagneticButton variant="emerald" disabled={busy === 'doc-all'} onClick={onFixAll} className="px-3.5 py-1.5 text-xs">
-                <Wrench className="w-3.5 h-3.5" />
+              <button
+                type="button"
+                disabled={busy === 'doc-all'}
+                onClick={onFixAll}
+                className="btn-primary h-10 px-4 rounded-xl text-[14px] font-semibold flex items-center gap-2"
+              >
+                <Wrench className="w-4 h-4" />
                 Починить всё ({fixable})
-              </MagneticButton>
+              </button>
             )}
           </div>
         }
       />
 
       {!report ? (
-        <div className="hud-card rounded-xl p-10 text-center">
-          <Stethoscope className="w-8 h-8 text-emerald mx-auto mb-2.5" />
-          <div className="text-sm font-medium text-ink">Готов продиагностировать систему</div>
-          <p className="text-xs text-mute mt-1 mb-4">Проверка полностью безопасна и не требует прав администратора.</p>
-          <MagneticButton variant="emerald" onClick={onRun} className="px-5 py-2 text-xs">
-            Запустить проверку
-          </MagneticButton>
+        <div className="panel-card rounded-2xl p-12 text-center space-y-3">
+          <ShieldCheck className="w-10 h-10 text-[#4C82FB] mx-auto" />
+          <div className="text-[16px] font-semibold text-white">Проверка готова к запуску</div>
+          <p className="text-[14px] text-mute max-w-md mx-auto">
+            Диагностика полностью безопасна и не меняет систему. Права администратора запрашиваются только при автофиксе брандмауэра.
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onRun}
+              className="btn-primary h-10 px-5 rounded-xl text-[14px] font-semibold"
+            >
+              Запустить проверку
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="panel-card rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
           {report.checks.map((c) => (
-            <GlareCard key={c.id} tilt={false} className="p-4 flex items-center justify-between gap-4">
+            <div key={c.id} className="p-4 flex items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
                 {c.status === 'ok' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-5 h-5 text-[#46C46E] shrink-0 mt-0.5" />
                 ) : c.status === 'error' ? (
-                  <XCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
+                  <XCircle className="w-5 h-5 text-[#E5484D] shrink-0 mt-0.5" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 text-amber shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-5 h-5 text-[#E5A00D] shrink-0 mt-0.5" />
                 )}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-ink">{c.title}</span>
+                  <div className="text-[15px] font-medium text-white flex items-center gap-2 flex-wrap">
+                    <span>{c.title}</span>
                     {c.needs_admin && c.status !== 'ok' && (
-                      <span className="inline-flex items-center gap-1 text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">
-                        <ShieldAlert className="w-2.5 h-2.5" />
-                        UAC
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#E5A00D]/15 text-[#E5A00D]">
+                        Нужен UAC
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-mute mt-0.5 leading-relaxed">{c.detail}</p>
+                  <p className="text-[13px] text-mute mt-0.5 leading-relaxed">{c.detail}</p>
                 </div>
               </div>
 
-              {c.status !== 'ok' && c.can_auto_fix && (
-                <MagneticButton
-                  variant={c.needs_admin ? 'crimson' : 'emerald'}
-                  disabled={busy === `doc-${c.id}`}
-                  onClick={() => onFix(c.id)}
-                  className="px-3.5 py-2 text-xs shrink-0"
-                >
-                  <Wrench className="w-3.5 h-3.5" />
-                  {c.fix_label || 'Починить'}
-                </MagneticButton>
-              )}
-            </GlareCard>
+              <div className="shrink-0">
+                {c.status === 'ok' ? (
+                  <span className="text-[13px] font-medium text-[#46C46E]">В порядке</span>
+                ) : c.can_auto_fix ? (
+                  <button
+                    type="button"
+                    disabled={busy === `doc-${c.id}`}
+                    onClick={() => onFix(c.id)}
+                    className="btn-primary h-9 px-3.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    {c.fix_label || 'Починить'}
+                  </button>
+                ) : (
+                  <span className="text-[13px] text-[#E5A00D]">Требует внимания</span>
+                )}
+              </div>
+            </div>
           ))}
         </div>
       )}

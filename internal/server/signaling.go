@@ -32,9 +32,10 @@ type Config struct {
 	ApprovalTimeout     time.Duration
 	MaxBadJoins         int
 	Logger              *slog.Logger
-	FriendPingHandler   http.HandlerFunc
-	FriendInviteHandler http.HandlerFunc
-	FriendKnockHandler  http.HandlerFunc
+	FriendPingHandler    http.HandlerFunc
+	FriendInviteHandler  http.HandlerFunc
+	FriendKnockHandler   http.HandlerFunc
+	FriendPreviewHandler http.HandlerFunc
 }
 
 type peerConn struct {
@@ -189,6 +190,9 @@ func (s *SignalingServer) Handler() http.Handler {
 	}
 	if s.cfg.FriendKnockHandler != nil {
 		mux.HandleFunc("/api/friend/knock", s.cfg.FriendKnockHandler)
+	}
+	if s.cfg.FriendPreviewHandler != nil {
+		mux.HandleFunc("/api/friend/preview", s.cfg.FriendPreviewHandler)
 	}
 	return mux
 }

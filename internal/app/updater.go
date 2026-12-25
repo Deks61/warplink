@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.8.0".
-var AppVersion = "v0.8.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.9.0".
+var AppVersion = "v0.9.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,17 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.9.0",
+		Title:       "Взрослый продуктовый дизайн (Parsec + Discord + NVIDIA App)",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.9.0",
+		Notes: "- Полностью переработанный дизайн на уровне Parsec + Discord + NVIDIA App — убраны авроры, радуги, шиммеры и 3D-наклоны\n" +
+			"- Крупные карточки компьютеров 16:9 с живым превью рабочего стола (480×270 JPEG), реальной GPU и разрешением\n" +
+			"- Чистый главный экран «Компьютеры» без технических кишок (IP/порты/маршрут убраны в Настройки и Диагностику)\n" +
+			"- 248px сайдбар с друзьями в сети, круглыми аватарками и Parsec-панелью прав гостя (иконки геймпада, клавиатуры и мыши)\n" +
+			"- Вход по коду в аккуратной модалке + тумблер приватности превью в Настройках",
+	},
 	{
 		Version:     "v0.8.0",
 		Title:       "Bento Dashboard & Liquid Glass",

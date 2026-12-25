@@ -89,6 +89,7 @@ type SettingsDTO struct {
 	HostAppName       string            `json:"host_app_name"`
 	PreferRelay       bool              `json:"prefer_relay"`
 	EchoCancelDiscord bool              `json:"echo_cancel_discord"`
+	SharePreview      bool              `json:"share_preview"`
 	OverlayHotkey     string            `json:"overlay_hotkey"`
 	Stream            auth.StreamPreset `json:"stream"`
 }
@@ -114,9 +115,11 @@ type AppSnapshot struct {
 	MyHosts     []protocol.HostInfo  `json:"my_hosts"`
 	Room        RoomState            `json:"room"`
 	Client      ClientSessionState     `json:"client"`
-	EchoCancel  audio.EchoCancelStatus `json:"echo_cancel"`
-	Runtime     engine.RuntimeStatus   `json:"runtime"`
-	Settings    SettingsDTO            `json:"settings"`
+	EchoCancel     audio.EchoCancelStatus `json:"echo_cancel"`
+	Runtime        engine.RuntimeStatus   `json:"runtime"`
+	Settings       SettingsDTO            `json:"settings"`
+	SelfGPU        string                 `json:"self_gpu,omitempty"`
+	SelfResolution string                 `json:"self_resolution,omitempty"`
 }
 
 type hostSession struct {
@@ -226,6 +229,8 @@ type WarpLinkService struct {
 	lastPanicAt      time.Time
 	overlay          overlayState
 	p2p              p2pState
+	previewCache     []byte
+	previewCacheAt   time.Time
 }
 
 func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
@@ -463,10 +468,12 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 			ExpiresAt:    s.roomExpiresAt,
 			Guests:       guests,
 		},
-		Client:     cliState,
-		EchoCancel: s.echoCancel.Status(s.cfg.EchoCancelDiscord),
-		Runtime:    st,
-		Settings:   s.settingsDTO(),
+		Client:         cliState,
+		EchoCancel:     s.echoCancel.Status(s.cfg.EchoCancelDiscord),
+		Runtime:        st,
+		Settings:       s.settingsDTO(),
+		SelfGPU:        func() string { g, _ := engine.PrimaryGPUAndMode(); return g }(),
+		SelfResolution: func() string { _, r := engine.PrimaryGPUAndMode(); return r }(),
 	}
 }
 
@@ -481,6 +488,7 @@ func (s *WarpLinkService) settingsDTO() SettingsDTO {
 		HostAppName:       s.cfg.HostAppName,
 		PreferRelay:       s.cfg.PreferRelay,
 		EchoCancelDiscord: s.cfg.EchoCancelDiscord,
+		SharePreview:      s.cfg.SharePreview,
 		OverlayHotkey:     s.cfg.OverlayHotkey,
 		Stream:            s.cfg.Stream,
 	}
@@ -518,6 +526,8 @@ func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
 	s.cfg.PreferRelay = dto.PreferRelay
 	s.cfg.EchoCancelDiscord = dto.EchoCancelDiscord
 	s.cfg.EchoCancelConfigured = true
+	s.cfg.SharePreview = dto.SharePreview
+	s.cfg.SharePreviewConfigured = true
 	if dto.OverlayHotkey != "" {
 		s.cfg.OverlayHotkey = dto.OverlayHotkey
 	}
@@ -786,9 +796,10 @@ func (s *WarpLinkService) startLocalServer(switchClient bool) (string, error) {
 		PublicHost:          pubIP,
 		PublicUDPPort:       51820,
 		PublicScheme:        "ws",
-		FriendPingHandler:   s.handleFriendPingHTTP,
-		FriendInviteHandler: s.handleFriendInviteHTTP,
-		FriendKnockHandler:  s.handleFriendKnockHTTP,
+		FriendPingHandler:    s.handleFriendPingHTTP,
+		FriendInviteHandler:  s.handleFriendInviteHTTP,
+		FriendKnockHandler:   s.handleFriendKnockHTTP,
+		FriendPreviewHandler: s.handleFriendPreviewHTTP,
 	})
 	if err != nil {
 		return "", err

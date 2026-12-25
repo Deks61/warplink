@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Clipboard, Download, FileArchive, Send, Upload, X } from 'lucide-react';
 import type { FileOffer, TransferProgress } from '../../types';
-import { GlareCard, MagneticButton, SlidingNumber } from '../fx';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface P2PPanelProps {
@@ -45,29 +44,26 @@ export function P2PPanel({
   }
 
   return (
-    <GlareCard tilt={false} glareColor="rgba(99, 102, 241, 0.08)" className="p-4 space-y-3">
+    <div className="panel-card rounded-2xl p-5 space-y-3.5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <FileArchive className="w-4 h-4 text-indigo" />
-          <span className="text-xs font-semibold text-ink">P2P Буфер обмена и файлы</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo/15 text-[#c7d2fe]">
-            :8081 • X-Token
-          </span>
+        <div className="flex items-center gap-2.5">
+          <FileArchive className="w-4 h-4 text-[#4C82FB]" />
+          <span className="text-[15px] font-semibold text-ink">Обмен файлами и буфером</span>
         </div>
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-[11px] text-mute cursor-pointer">
-            <ToggleSwitch checked={autoClipboard} onChange={onToggleAutoClipboard} accent="indigo" />
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-[13px] text-mute cursor-pointer">
+            <ToggleSwitch checked={autoClipboard} onChange={onToggleAutoClipboard} />
             <span>Авто-буфер</span>
           </label>
-          <MagneticButton
-            variant="ghost"
+          <button
+            type="button"
             disabled={!active || busy === 'clip'}
             onClick={onSendClipboard}
-            className="px-3 py-1.5 text-[11px]"
+            className="btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5"
           >
-            <Clipboard className="w-3 h-3" />
+            <Clipboard className="w-3.5 h-3.5" />
             Отправить буфер
-          </MagneticButton>
+          </button>
         </div>
       </div>
 
@@ -82,14 +78,11 @@ export function P2PPanel({
             e.preventDefault();
             setDragging(false);
             const f = e.dataTransfer.files?.[0] as (File & { path?: string }) | undefined;
-            if (f?.path) {
-              setFilePath(f.path);
-            } else if (f?.name) {
-              setFilePath(f.name);
-            }
+            if (f?.path) setFilePath(f.path);
+            else if (f?.name) setFilePath(f.name);
           }}
-          className={`rounded-xl border border-dashed p-3 flex items-center gap-2 transition-colors ${
-            dragging ? 'border-indigo bg-indigo/10' : 'border-hairline bg-void/55'
+          className={`rounded-xl border border-dashed p-3 flex items-center gap-2.5 transition-colors ${
+            dragging ? 'border-[#4C82FB] bg-[#4C82FB]/10' : 'border-white/10 bg-[#0E1014]'
           }`}
         >
           <Upload className="w-4 h-4 text-ash shrink-0" />
@@ -99,48 +92,52 @@ export function P2PPanel({
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSend();
             }}
-            placeholder="Перетащи файл или вставь путь (C:\mods\pack.zip)..."
-            className="flex-1 bg-transparent text-xs font-mono text-ink placeholder:text-ash outline-none"
+            placeholder="Перетащи файл или вставь путь (например, C:\mods\pack.zip)..."
+            className="flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-ash outline-none"
           />
-          <MagneticButton
-            variant="indigo"
+          <button
+            type="button"
             disabled={!filePath.trim() || busy === 'file-send'}
             onClick={handleSend}
-            className="px-3 py-1.5 text-[11px]"
+            className="btn-primary h-9 px-3.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5"
           >
-            <Send className="w-3 h-3" />
+            <Send className="w-3.5 h-3.5" />
             Отправить
-          </MagneticButton>
+          </button>
         </div>
       )}
 
       <AnimatePresence>
         {incomingOffer && (
           <motion.div
-            initial={{ opacity: 0, y: -6 }}
+            initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            className="rounded-xl bg-emerald/10 border border-emerald/35 p-3 flex items-center justify-between gap-3 flex-wrap"
+            exit={{ opacity: 0, y: -4 }}
+            className="rounded-xl bg-[#3BA55D]/12 border border-[#3BA55D]/35 p-3.5 flex items-center justify-between gap-3 flex-wrap"
           >
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-ink truncate">
-                {incomingOffer.sender_name} отправляет файл: <span className="font-mono text-emerald">{incomingOffer.name}</span>
+              <div className="text-[14px] font-semibold text-white truncate">
+                {incomingOffer.sender_name} отправляет файл: <span className="text-[#46C46E]">{incomingOffer.name}</span>
               </div>
-              <div className="text-[10.5px] font-mono text-mute mt-0.5">
-                {(incomingOffer.size / (1024 * 1024)).toFixed(2)} МБ • SHA-256: {incomingOffer.sha256.slice(0, 12)}...
+              <div className="text-[12.5px] text-mute mt-0.5">
+                {(incomingOffer.size / (1024 * 1024)).toFixed(2)} МБ
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <MagneticButton variant="emerald" onClick={() => onAcceptOffer(incomingOffer.id)} className="px-3 py-1.5 text-[11px]">
-                <Download className="w-3 h-3" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onAcceptOffer(incomingOffer.id)}
+                className="btn-primary h-9 px-3.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
                 Принять
-              </MagneticButton>
+              </button>
               <button
                 type="button"
                 onClick={() => onRejectOffer(incomingOffer.id)}
-                className="p-1.5 rounded-lg text-mute hover:text-crimson hover:bg-crimson/15"
+                className="p-2 rounded-lg text-mute hover:text-[#E5484D] hover:bg-white/[0.06]"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </motion.div>
@@ -153,23 +150,27 @@ export function P2PPanel({
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            className="rounded-lg bg-void/70 border border-hairline px-3 py-2 space-y-1.5"
+            className="rounded-xl bg-[#0E1014] border border-white/[0.07] px-3.5 py-2.5 space-y-2"
           >
-            <div className="flex items-center justify-between text-[11px] font-mono">
+            <div className="flex items-center justify-between text-[13px]">
               <span className="text-body truncate">
                 {transfer.direction === 'send' ? 'Отправка' : 'Приём'}: {transfer.name}
               </span>
-              <SlidingNumber value={Math.round(transfer.percent)} suffix="%" className={transfer.status === 'error' ? 'text-crimson' : 'text-emerald'} />
+              <span className={transfer.status === 'error' ? 'text-[#E5484D]' : 'text-[#46C46E]'}>
+                {Math.round(transfer.percent)}%
+              </span>
             </div>
-            <div className="h-1 rounded-full bg-card overflow-hidden">
-              <motion.div
-                className={`h-full rounded-full ${transfer.status === 'error' ? 'bg-crimson' : 'bg-emerald'}`}
-                animate={{ width: `${Math.max(3, Math.min(100, transfer.percent))}%` }}
+            <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  transfer.status === 'error' ? 'bg-[#E5484D]' : 'bg-[#4C82FB]'
+                }`}
+                style={{ width: `${Math.max(3, Math.min(100, transfer.percent))}%` }}
               />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </GlareCard>
+    </div>
   );
 }

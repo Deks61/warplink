@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpCircle, ExternalLink, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
+import { ArrowUpCircle, ExternalLink, RefreshCw, WifiOff, X } from 'lucide-react';
 import { AppAPI } from '../api';
 import type { ChangelogResponse, UpdateInfo } from '../types';
-import { MagneticButton } from '../components/fx';
 
 interface ChangelogModalProps {
   open: boolean;
@@ -19,24 +18,23 @@ function renderNotes(notes: string) {
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length === 0) {
-    return <p className="text-xs text-mute">Описание изменений не указано.</p>;
+    return <p className="text-[13.5px] text-mute">Описание изменений не указано.</p>;
   }
   return (
     <ul className="space-y-1.5">
       {lines.map((line, i) => {
-        const clean = line.replace(/^[-*•]\s*/, '');
         const isHeading = /^#{1,4}\s+/.test(line);
         if (isHeading) {
           return (
-            <li key={i} className="text-[11px] font-semibold uppercase tracking-wider text-emerald/90 pt-1.5">
+            <li key={i} className="text-[13px] font-semibold text-white pt-2">
               {line.replace(/^#{1,4}\s+/, '')}
             </li>
           );
         }
         return (
-          <li key={i} className="text-xs text-body flex items-start gap-2 leading-relaxed">
-            <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald/60 shrink-0" />
-            <span>{clean}</span>
+          <li key={i} className="text-[13.5px] text-body flex items-start gap-2.5 leading-relaxed">
+            <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#4C82FB] shrink-0" />
+            <span>{line.replace(/^[-*•]\s*/, '')}</span>
           </li>
         );
       })}
@@ -57,11 +55,10 @@ export function ChangelogModal({
   const load = async () => {
     setLoading(true);
     try {
-      const res = await AppAPI.getChangelog();
-      setData(res);
+      setData(await AppAPI.getChangelog());
     } catch (e) {
       setData({
-        current_version: updateInfo?.current_version || 'v0.4.0',
+        current_version: updateInfo?.current_version || 'v0.9.0',
         source: 'embedded',
         releases: [],
         error: String(e),
@@ -72,9 +69,7 @@ export function ChangelogModal({
   };
 
   useEffect(() => {
-    if (open) {
-      void load();
-    }
+    if (open) void load();
   }, [open]);
 
   useEffect(() => {
@@ -94,136 +89,101 @@ export function ChangelogModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-5"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-5"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 12 }}
+            initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[82vh] rounded-2xl bg-surface/95 border border-hairlineStrong shadow-glass flex flex-col overflow-hidden"
+            className="w-full max-w-2xl max-h-[82vh] rounded-2xl bg-[#181B22] border border-white/10 shadow-2xl flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-emerald/15 border border-emerald/35 flex items-center justify-center text-emerald shrink-0">
-                  <Sparkles className="w-4 h-4" />
+            <div className="px-6 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[17px] font-semibold text-white flex items-center gap-2">
+                  <span>Список изменений</span>
+                  {data?.source === 'embedded' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-[#E5A00D]/15 text-[#E5A00D]">
+                      <WifiOff className="w-3 h-3" />
+                      оффлайн
+                    </span>
+                  )}
                 </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-ink flex items-center gap-2">
-                    <span>Список изменений</span>
-                    {data?.source === 'embedded' && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">
-                        <WifiOff className="w-2.5 h-2.5" />
-                        оффлайн
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-mute font-mono">
-                    WarpLink {data?.current_version || updateInfo?.current_version || 'v0.4.0'} • Deks61/warplink
-                  </div>
+                <div className="text-[13px] text-mute">
+                  WarpLink {data?.current_version || updateInfo?.current_version || 'v0.9.0'}
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
                 {updateInfo?.available && (
-                  <MagneticButton
-                    variant="emerald"
+                  <button
+                    type="button"
                     onClick={onApplyUpdate}
                     disabled={updating}
-                    className="px-3 py-1.5 text-xs"
+                    className="btn-primary h-9 px-3.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5"
                   >
-                    <ArrowUpCircle className="w-3.5 h-3.5" />
-                    {updating ? 'Обновляю...' : `Обновить до ${updateInfo.latest_version}`}
-                  </MagneticButton>
+                    <ArrowUpCircle className="w-4 h-4" />
+                    {updating ? 'Обновление...' : `Обновить до ${updateInfo.latest_version}`}
+                  </button>
                 )}
                 <button
                   type="button"
                   onClick={load}
                   disabled={loading}
-                  title="Обновить список"
-                  className="p-2 rounded-lg text-mute hover:text-ink hover:bg-white/[0.06] transition-colors"
+                  className="p-2 rounded-lg text-mute hover:text-white hover:bg-white/[0.06]"
                 >
                   <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="p-2 rounded-lg text-mute hover:text-ink hover:bg-white/[0.06] transition-colors"
+                  className="p-2 rounded-lg text-mute hover:text-white hover:bg-white/[0.06]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {loading && !data && (
-                <div className="py-12 text-center text-xs text-mute font-mono">
-                  Загрузка релизов с GitHub...
-                </div>
-              )}
-
-              {data?.error && data.source === 'embedded' && (
-                <div className="text-[11px] text-amber bg-amber/10 border border-amber/25 rounded-lg px-3 py-2">
-                  Не удалось загрузить с GitHub ({data.error}). Показана встроенная история.
-                </div>
-              )}
-
-              {data?.releases.map((rel, idx) => {
-                const isLatestNew = updateInfo?.available && rel.version === updateInfo.latest_version;
-                return (
-                  <motion.div
-                    key={rel.version}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(idx * 0.04, 0.25) }}
-                    className={`rounded-xl p-4 border ${
-                      rel.is_current
-                        ? 'bg-emerald/[0.05] border-emerald/35'
-                        : isLatestNew
-                        ? 'bg-indigo/[0.07] border-indigo/40'
-                        : 'bg-card/80 border-hairline'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3 mb-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-xs font-semibold text-ink px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08]">
-                            {rel.version}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {data?.releases.map((rel) => (
+                <div
+                  key={rel.version}
+                  className={`rounded-xl p-4 border ${
+                    rel.is_current
+                      ? 'bg-[#4C82FB]/[0.08] border-[#4C82FB]/35'
+                      : 'bg-[#13151B] border-white/[0.07]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3 mb-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-[13px] font-semibold text-white">{rel.version}</span>
+                        {rel.is_current && (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#4C82FB]/20 text-[#8AB4FF]">
+                            Текущая
                           </span>
-                          {rel.is_current && (
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald/20 text-emerald border border-emerald/35">
-                              Текущая
-                            </span>
-                          )}
-                          {isLatestNew && (
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo/25 text-[#c7d2fe] border border-indigo/40">
-                              Новая
-                            </span>
-                          )}
-                          {rel.published_at && (
-                            <span className="text-[11px] font-mono text-ash">{rel.published_at}</span>
-                          )}
-                        </div>
-                        <h3 className="text-sm font-semibold text-ink mt-1.5">{rel.title}</h3>
+                        )}
+                        {rel.published_at && (
+                          <span className="text-[12px] text-ash">{rel.published_at}</span>
+                        )}
                       </div>
-
-                      {rel.release_url && (
-                        <a
-                          href={rel.release_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="shrink-0 p-1.5 rounded-lg text-mute hover:text-ink hover:bg-white/[0.06] transition-colors"
-                          title="Открыть на GitHub"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
+                      <h3 className="text-[15px] font-semibold text-white mt-1">{rel.title}</h3>
                     </div>
-                    {renderNotes(rel.notes)}
-                  </motion.div>
-                );
-              })}
+                    {rel.release_url && (
+                      <a
+                        href={rel.release_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-1.5 rounded-lg text-mute hover:text-white hover:bg-white/[0.06]"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    )}
+                  </div>
+                  {renderNotes(rel.notes)}
+                </div>
+              ))}
             </div>
           </motion.div>
         </motion.div>

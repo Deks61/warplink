@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { BellRing, Plus, Send, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
+import { BellRing, Plus, Send, Trash2, Users } from 'lucide-react';
 import type { Friend, FriendLiveStatus, PermissionPreset } from '../types';
-import { GlareCard, MagneticButton, SlidingNumber } from '../components/fx';
-import { CustomSelect, SectionTitle, ToggleSwitch } from '../components/ui';
+import { Avatar, CustomSelect, SectionTitle, ToggleSwitch } from '../components/ui';
 
 interface FriendsViewProps {
   friends: FriendLiveStatus[];
@@ -13,6 +12,12 @@ interface FriendsViewProps {
   onKnock: (id: string) => void;
 }
 
+const PRESET_LABELS: Record<PermissionPreset, string> = {
+  view_only: 'Просмотр',
+  coop_gamepad: 'Кооп (геймпад)',
+  full_control: 'Полный доступ',
+};
+
 export function FriendsView({
   friends,
   busy,
@@ -21,6 +26,7 @@ export function FriendsView({
   onInvite,
   onKnock,
 }: FriendsViewProps) {
+  const [showAdd, setShowAdd] = useState(friends.length === 0);
   const [name, setName] = useState('');
   const [ip, setIp] = useState('');
   const [trusted, setTrusted] = useState(true);
@@ -31,133 +37,147 @@ export function FriendsView({
     await onSaveFriend({ name: name.trim(), radmin_ip: ip.trim(), trusted, default_preset: preset });
     setName('');
     setIp('');
+    setShowAdd(false);
   };
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-[820px] mx-auto space-y-6">
       <SectionTitle
-        eyebrow="Squad Roster"
         title="Друзья"
-        desc="Автоматический онлайн-пинг по Radmin IP (:8080), инвайты и «Постучаться» в 1 клик без копирования кодов."
+        desc="Доверенные друзья могут подключаться к тебе без окна подтверждения"
+        right={
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="btn-primary h-10 px-4 rounded-xl text-[14px] font-semibold flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            Добавить друга
+          </button>
+        }
       />
 
-      <GlareCard tilt={false} glareColor="rgba(62, 207, 142, 0.08)" className="p-5 space-y-3.5">
-        <div className="text-sm font-semibold text-ink flex items-center gap-2">
-          <UserPlus className="w-4 h-4 text-emerald" />
-          Добавить друга
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ник (например, MEGATRON3000)"
-            className="input-field rounded-lg px-3 py-2 text-xs"
-          />
-          <input
-            value={ip}
-            onChange={(e) => setIp(e.target.value)}
-            placeholder="Radmin IP (26.39.96.24)"
-            className="input-field rounded-lg px-3 py-2 text-xs font-mono"
-          />
-          <CustomSelect
-            value={preset}
-            onChange={(v) => setPreset(v)}
-            options={[
-              { value: 'view_only', label: 'Просмотр' },
-              { value: 'coop_gamepad', label: 'Кооп (геймпад)' },
-              { value: 'full_control', label: 'Полный контроль' },
-            ]}
-          />
-        </div>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5 text-xs text-body">
-            <ToggleSwitch checked={trusted} onChange={setTrusted} />
-            <span>Пускать без запроса Approve/Deny (доверенный)</span>
+      {showAdd && (
+        <div className="panel-card rounded-2xl p-5 space-y-4">
+          <div className="text-[15px] font-semibold text-white">Новый друг</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Имя (например, MEGATRON3000)"
+              className="input-field h-10 rounded-xl px-3.5 text-[14px]"
+            />
+            <input
+              value={ip}
+              onChange={(e) => setIp(e.target.value)}
+              placeholder="Radmin IP (26.39.96.24)"
+              className="input-field h-10 rounded-xl px-3.5 text-[14px] font-mono"
+            />
+            <CustomSelect
+              value={preset}
+              onChange={(v) => setPreset(v)}
+              options={[
+                { value: 'view_only', label: 'Просмотр' },
+                { value: 'coop_gamepad', label: 'Кооп (геймпад)' },
+                { value: 'full_control', label: 'Полный доступ' },
+              ]}
+            />
           </div>
-          <MagneticButton
-            variant="emerald"
-            disabled={!name.trim() || !ip.trim() || busy === 'friend-add'}
-            onClick={() => void handleAdd()}
-            className="px-4 py-2 text-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Сохранить
-          </MagneticButton>
+          <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
+            <label className="flex items-center gap-2.5 text-[13.5px] text-body cursor-pointer">
+              <ToggleSwitch checked={trusted} onChange={setTrusted} />
+              <span>Доверенный друг (пускать без запроса)</span>
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="btn-secondary h-9 px-3.5 rounded-lg text-[13px]"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={!name.trim() || !ip.trim() || busy === 'friend-add'}
+                onClick={() => void handleAdd()}
+                className="btn-primary h-9 px-4 rounded-lg text-[13px] font-semibold"
+              >
+                Сохранить
+              </button>
+            </div>
+          </div>
         </div>
-      </GlareCard>
+      )}
 
       {friends.length === 0 ? (
-        <div className="hud-card rounded-xl p-10 text-center">
-          <Users className="w-8 h-8 text-ash mx-auto mb-2.5" />
-          <div className="text-sm font-medium text-body">Список друзей пока пуст</div>
-          <p className="text-xs text-ash mt-1">Добавь ник и Radmin IP друга выше — увидишь его онлайн-статус и пинг.</p>
+        <div className="panel-card rounded-2xl p-12 text-center space-y-2">
+          <Users className="w-9 h-9 text-ash mx-auto" />
+          <div className="text-[16px] font-medium text-ink">Пока никого нет</div>
+          <p className="text-[14px] text-mute">Добавь друзей — они появятся на главном экране и в сайдбаре.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="panel-card rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
           {friends.map((f) => (
-            <GlareCard key={f.id} className="p-4 flex flex-col justify-between gap-3.5">
-              <div className="flex items-start justify-between gap-2">
+            <div
+              key={f.id}
+              className="p-4 flex items-center justify-between gap-4 hover:bg-white/[0.025] transition-colors flex-wrap"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Avatar name={f.name} size={44} online={f.online} muted={!f.online} ringColor="#181B22" />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="relative flex w-2.5 h-2.5 shrink-0">
-                      {f.online && <span className="animate-pulse-ring absolute inset-0 rounded-full bg-emerald" />}
-                      <span className={`relative w-2.5 h-2.5 rounded-full ${f.online ? 'bg-emerald' : 'bg-ash'}`} />
-                    </span>
-                    <span className="text-sm font-semibold text-ink truncate">{f.name}</span>
+                  <div className="text-[15px] font-semibold text-white flex items-center gap-2 flex-wrap">
+                    <span className="truncate">{f.name}</span>
                     {f.trusted && (
-                      <span title="Доверенный друг — авто-одобрение" className="text-emerald">
-                        <ShieldCheck className="w-3.5 h-3.5" />
+                      <span className="text-[12px] font-medium px-2 py-0.5 rounded-full bg-[#3BA55D]/15 text-[#46C46E]">
+                        Доверенный
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-mute mt-1 flex items-center gap-2">
-                    <span>{f.radmin_ip}</span>
-                    {f.online && f.rtt_ms >= 0 && (
-                      <SlidingNumber value={Math.round(f.rtt_ms)} suffix="ms" className="text-emerald" />
-                    )}
-                    {f.version && <span className="text-ash">{f.version}</span>}
+                  <div className="text-[13px] text-mute mt-0.5">
+                    {f.online
+                      ? `В сети · Пинг ${Math.max(1, Math.round(f.rtt_ms))} мс`
+                      : 'Не в сети'}{' '}
+                    · {PRESET_LABELS[f.default_preset] || 'Кооп'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteFriend(f.id)}
-                  className="p-1.5 rounded-lg text-ash hover:text-crimson hover:bg-crimson/15 transition-colors"
-                  title="Удалить"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-[11px] text-mute pt-2 border-t border-hairline">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="flex items-center gap-2 text-[12.5px] text-mute mr-2 cursor-pointer">
                   <ToggleSwitch
                     checked={f.trusted}
                     onChange={(next) => void onSaveFriend({ ...f, trusted: next })}
                   />
-                  <span>Доверенный</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!f.online || busy === `inv-${f.id}`}
-                    onClick={() => onInvite(f.id)}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald/15 border border-emerald/40 text-emerald hover:bg-emerald/25 disabled:opacity-40 flex items-center gap-1 transition-colors"
-                  >
-                    <Send className="w-3 h-3" />
-                    Позвать
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!f.online || busy === `kn-${f.id}`}
-                    onClick={() => onKnock(f.id)}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-indigo/15 border border-indigo/40 text-[#c7d2fe] hover:bg-indigo/25 disabled:opacity-40 flex items-center gap-1 transition-colors"
-                  >
-                    <BellRing className="w-3 h-3" />
-                    Постучаться
-                  </button>
-                </div>
+                  <span className="hidden sm:inline">Доверять</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={!f.online || busy === `inv-${f.id}`}
+                  onClick={() => onInvite(f.id)}
+                  className="btn-primary h-9 px-3.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Позвать
+                </button>
+                <button
+                  type="button"
+                  disabled={!f.online || busy === `kn-${f.id}`}
+                  onClick={() => onKnock(f.id)}
+                  className="btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  Постучаться
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteFriend(f.id)}
+                  title="Удалить"
+                  className="p-2 rounded-lg text-ash hover:text-[#E5484D] hover:bg-white/[0.06] transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
-            </GlareCard>
+            </div>
           ))}
         </div>
       )}
