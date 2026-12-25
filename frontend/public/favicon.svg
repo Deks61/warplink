@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="wl-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#151824"/>
+      <stop offset="100%" stop-color="#07080c"/>
+    </linearGradient>
+    <linearGradient id="wl-grad" x1="18" y1="50" x2="82" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff6363"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#3ecf8e"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="26" fill="url(#wl-bg)" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+  <circle cx="50" cy="50" r="34.5" stroke="rgba(255,255,255,0.12)" stroke-width="1.2"/>
+  <path d="M20 30 L34 71 L50 44 L66 71 L80 30" stroke="url(#wl-grad)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="30" r="3.4" fill="#ffffff"/>
+</svg>

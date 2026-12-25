@@ -20,7 +20,6 @@ import {
   Wifi,
   WifiOff,
   X,
-  Zap,
 } from 'lucide-react';
 import { AppAPI, hasWailsRuntime, onEvent, onSetupProgress, WindowControls } from './api';
 import type {
@@ -49,6 +48,8 @@ import {
   GlassDock,
   MagneticButton,
   SlidingNumber,
+  SplashScreen,
+  WarpLinkLogo,
   type DockItem,
   type IslandMode,
 } from './components/fx';
@@ -153,6 +154,13 @@ export default function App() {
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
+  const [showSplash, setShowSplash] = useState(() => {
+    try {
+      return window.localStorage.getItem('warplink_skip_splash') !== '1';
+    } catch {
+      return true;
+    }
+  });
 
   const notify = (text: string, kind: 'info' | 'ok' | 'err' = 'info') => {
     const id = ++toastSeq.current;
@@ -416,9 +424,9 @@ export default function App() {
         {/* Titlebar with Dynamic Island */}
         <header className="wails-drag relative z-20 h-12 shrink-0 px-3 border-b border-hairline/90 bg-surface/70 backdrop-blur-xl flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-crimson to-indigo flex items-center justify-center shadow-glowCrimson shrink-0">
-              <Zap className="w-4 h-4 text-white fill-white/25" />
-            </div>
+            <motion.div layoutId="warplink-brand-logo" className="shrink-0">
+              <WarpLinkLogo size={28} />
+            </motion.div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold tracking-tight text-ink">WarpLink</span>
               <button
@@ -1053,6 +1061,13 @@ export default function App() {
           }}
           onDismissKnock={() => setFriendKnock(null)}
         />
+
+        {showSplash && (
+          <SplashScreen
+            ready={snap !== null}
+            onComplete={() => setShowSplash(false)}
+          />
+        )}
       </div>
     </MotionConfig>
   );

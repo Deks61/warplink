@@ -7,3 +7,5 @@ export { SlidingNumber } from './SlidingNumber';
 export { MagneticButton } from './MagneticButton';
 export { DynamicIsland, type IslandMode } from './DynamicIsland';
 export { GlassDock, type DockItem } from './GlassDock';
+export { WarpLinkLogo } from './WarpLinkLogo';
+export { SplashScreen } from './SplashScreen';

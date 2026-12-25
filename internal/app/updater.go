@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.1".
-var AppVersion = "v0.7.1"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.2".
+var AppVersion = "v0.7.2"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.7.2",
+		Title:       "Фирменный логотип WarpLink и анимация запуска (2.5с)",
+		PublishedAt: "2026-12-25",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.7.2",
+		Notes: "- Новый фирменный логотип «Warp-Link Monogram W» (градиент Crimson → Indigo → Emerald на обсидиановом squircle)\n" +
+			"- Многоразмерная иконка 256/64/48/32/16px + DPI manifest вшиты прямо в warplink-desktop.exe и системный трей\n" +
+			"- Кинематографичный splash-экран запуска на 2.5 секунды: SVG pathLength draw-in, GlowEffect, BlurText, ShinyText и layoutId-перелёт в шапку\n" +
+			"- Мгновенный пропуск по клику/Esc и тумблер включения в «Опциях»",
+	},
 	{
 		Version:     "v0.7.1",
 		Title:       "Фикс верстки карточек и кнопок",

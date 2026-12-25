@@ -31,6 +31,13 @@ export function SettingsView({
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [selectedDisplay, setSelectedDisplay] = useState('');
   const [hudVisible, setHudVisible] = useState(false);
+  const [splashEnabled, setSplashEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem('warplink_skip_splash') !== '1';
+    } catch {
+      return true;
+    }
+  });
 
   useEffect(() => {
     if (!hasWailsRuntime()) return;
@@ -319,6 +326,20 @@ export function SettingsView({
             {hudVisible ? 'Скрыть игровой HUD' : 'Показать игровой HUD'}
           </MagneticButton>
         </div>
+        <ToggleRow
+          label="Анимация логотипа при запуске (2.5с)"
+          desc="Красивый splash-экран с отрисовкой Warp-Link W, свечением и перелётом в шапку"
+          checked={splashEnabled}
+          onChange={(v) => {
+            setSplashEnabled(v);
+            try {
+              window.localStorage.setItem('warplink_skip_splash', v ? '0' : '1');
+            } catch {
+              /* ignore */
+            }
+          }}
+          accent="emerald"
+        />
       </GlareCard>
 
       <div className="flex justify-end">

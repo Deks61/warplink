@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
-	"image"
-	"image/color"
-	"image/png"
+	_ "embed"
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/local/warplink"
 	"github.com/local/warplink/internal/app"
@@ -15,8 +13,10 @@ import (
 	"github.com/local/warplink/internal/auth"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	"time"
 )
+
+//go:embed icon_64.png
+var appIconPNG []byte
 
 func main() {
 	app.CleanupOldExecutable()
@@ -38,7 +38,7 @@ func main() {
 		log.Fatalf("embed frontend: %v", err)
 	}
 
-	icon := buildAppIconPNG()
+	icon := appIconPNG
 
 	wailsApp := application.New(application.Options{
 		Name:        "WarpLink",
@@ -154,56 +154,4 @@ func main() {
 		log.Printf("wails run error: %v", err)
 		os.Exit(1)
 	}
-}
-
-// buildAppIconPNG generates a crisp 32x32 purple rounded badge PNG for window/tray icon.
-func buildAppIconPNG() []byte {
-	const size = 32
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	bg := color.RGBA{R: 0x58, G: 0x65, B: 0xF2, A: 0xFF}
-	fg := color.RGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			dx := 0
-			dy := 0
-			if x < 6 {
-				dx = 6 - x
-			} else if x > size-7 {
-				dx = x - (size - 7)
-			}
-			if y < 6 {
-				dy = 6 - y
-			} else if y > size-7 {
-				dy = y - (size - 7)
-			}
-			if dx*dx+dy*dy <= 36 {
-				img.SetRGBA(x, y, bg)
-			}
-		}
-	}
-	// Simple stylized bolt shape inside badge.
-	for y := 6; y < 26; y++ {
-		var x1, x2 int
-		if y < 17 {
-			x1 = 18 - (y-6)/2
-			x2 = x1 + 4
-		} else {
-			x1 = 11 + (y-17)/2
-			x2 = x1 + 4
-		}
-		for x := x1; x <= x2; x++ {
-			if x >= 0 && x < size {
-				img.SetRGBA(x, y, fg)
-			}
-		}
-	}
-	for x := 10; x <= 21; x++ {
-		img.SetRGBA(x, 15, fg)
-		img.SetRGBA(x, 16, fg)
-	}
-
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
 }
