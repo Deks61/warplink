@@ -32,6 +32,7 @@ import {
   Send,
   Bot,
   Trash2,
+  ClipboardPaste,
 } from 'lucide-react';
 import { AppAPI, WindowControls, hasWailsRuntime, onEvent, onSetupProgress } from './api';
 import type {
@@ -49,12 +50,12 @@ import type {
 
 type Tab = 'pcs' | 'coop' | 'runtime' | 'settings';
 
-const ROUTE_META: Record<RouteMode, { label: string; color: string; bg: string }> = {
-  p2p_direct: { label: 'P2P Direct', color: 'text-ok', bg: 'bg-ok/15 border-ok/40' },
-  udp_relay: { label: 'UDP Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/40' },
-  wss_relay: { label: 'WSS Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/40' },
-  connecting: { label: 'Подключение…', color: 'text-textMuted', bg: 'bg-white/5 border-borderSubtle' },
-  offline: { label: 'Не активен', color: 'text-textMuted', bg: 'bg-white/5 border-borderSubtle' },
+const ROUTE_META: Record<RouteMode, { label: string; color: string; bg: string; dot: string }> = {
+  p2p_direct: { label: 'P2P Direct', color: 'text-okGlow', bg: 'bg-ok/15 border-ok/35', dot: 'bg-okGlow' },
+  udp_relay: { label: 'UDP Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/35', dot: 'bg-warn' },
+  wss_relay: { label: 'WSS Relay', color: 'text-warn', bg: 'bg-warn/15 border-warn/35', dot: 'bg-warn' },
+  connecting: { label: 'Подключение…', color: 'text-textMuted', bg: 'bg-white/[0.04] border-white/10', dot: 'bg-textMuted' },
+  offline: { label: 'Не активен', color: 'text-textMuted', bg: 'bg-white/[0.04] border-white/10', dot: 'bg-borderStrong' },
 };
 
 const PRESET_META: Record<PermissionPreset, { label: string; desc: string; icon: typeof Eye }> = {
@@ -65,7 +66,7 @@ const PRESET_META: Record<PermissionPreset, { label: string; desc: string; icon:
   },
   coop_gamepad: {
     label: 'Кооп (геймпад)',
-    desc: 'Экран + геймпад (Apollo), без мыши/клавы',
+    desc: 'Экран + геймпад, без мыши и клавы',
     icon: Gamepad2,
   },
   full_control: {
@@ -146,7 +147,7 @@ function createDemoSnapshot(): AppSnapshot {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('pcs');
+  const [tab, setTab] = useState<Tab>('coop');
   const [snap, setSnap] = useState<AppSnapshot>(createDemoSnapshot);
   const [draftSettings, setDraftSettings] = useState<SettingsDTO | null>(null);
   const [joinCode, setJoinCode] = useState('');
@@ -257,7 +258,6 @@ export default function App() {
   };
 
   const formatCodeInput = (val: string) => {
-    // Allow full Radmin/LAN invite strings like "26.142.15.88#749-281" untouched.
     if (val.includes('#') || val.includes('.') || val.includes(':')) {
       return val.trim();
     }
@@ -292,32 +292,32 @@ export default function App() {
   const settings = draftSettings ?? snap.settings;
 
   const navItems: { id: Tab; icon: typeof Monitor; label: string }[] = [
-    { id: 'pcs', icon: Monitor, label: 'Мои ПК' },
     { id: 'coop', icon: Users, label: 'Кооп' },
+    { id: 'pcs', icon: Monitor, label: 'Мои ПК' },
     { id: 'runtime', icon: Download, label: 'Рантайм' },
-    { id: 'settings', icon: Settings, label: 'Настройки' },
+    { id: 'settings', icon: Settings, label: 'Опции' },
   ];
 
   return (
-    <div className="flex flex-col h-screen bg-canvas text-textMain border border-black/40">
+    <div className="flex flex-col h-screen bg-canvas text-textMain border border-white/[0.06] overflow-hidden">
       {/* Custom Frameless Titlebar */}
-      <header className="h-9 bg-rail flex items-center justify-between pl-3 pr-1 border-b border-black/30 wails-drag shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded-md bg-brand flex items-center justify-center shadow-sm">
+      <header className="h-10 bg-rail/95 backdrop-blur-md flex items-center justify-between pl-3 pr-1 border-b border-white/[0.06] wails-drag shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-5 h-5 rounded-md bg-gradient-to-br from-brand to-[#828fff] flex items-center justify-center shadow-glowBrand">
             <Zap className="w-3.5 h-3.5 text-white" />
           </div>
-          <span className="text-xs font-semibold tracking-wide text-textMain">WarpLink</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-textMuted font-mono">
-            {updateInfo?.current_version || 'v0.3.0'}
+          <span className="text-[13px] font-semibold tracking-tight text-textMain">WarpLink</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.07] text-textMuted font-mono tabular-nums">
+            {updateInfo?.current_version || 'v0.3.1'}
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 wails-no-drag">
+        <div className="flex items-center gap-1 wails-no-drag">
           {updateInfo?.available ? (
             <button
               disabled={busy === 'update'}
               onClick={() => runAction('update', () => AppAPI.applyUpdate())}
-              className="mr-1.5 px-2.5 h-6 rounded-md bg-ok hover:bg-ok/90 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 transition-colors"
+              className="mr-1 px-2.5 h-6 rounded-md bg-ok hover:bg-ok/90 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 shadow-glowOk transition-all"
               title={`Обновить до ${updateInfo.latest_version}`}
             >
               <Download className="w-3 h-3" />
@@ -338,7 +338,7 @@ export default function App() {
                 })
               }
               title="Проверить обновления"
-              className="mr-1 px-2 h-7 flex items-center gap-1 rounded text-[11px] text-textMuted hover:bg-white/10 hover:text-textMain transition-colors"
+              className="px-2.5 h-7 flex items-center gap-1.5 rounded-md text-[11px] text-textMuted hover:bg-white/[0.06] hover:text-textMain border border-transparent hover:border-white/[0.07] transition-all"
             >
               <RefreshCw className={`w-3 h-3 ${busy === 'check-upd' ? 'animate-spin' : ''}`} />
               <span>Обновить</span>
@@ -347,14 +347,16 @@ export default function App() {
           <button
             onClick={() => setShowChat((v) => !v)}
             title="Чат комнаты (реалтайм с другом и ИИ)"
-            className={`relative px-2 h-7 flex items-center gap-1 rounded text-[11px] transition-colors ${
-              showChat ? 'bg-brand/25 text-brand' : 'text-textMuted hover:bg-white/10 hover:text-textMain'
+            className={`relative px-2.5 h-7 flex items-center gap-1.5 rounded-md text-[11px] border transition-all ${
+              showChat
+                ? 'bg-brand/20 text-brand border-brand/40 shadow-glowBrand'
+                : 'text-textMuted border-transparent hover:bg-white/[0.06] hover:text-textMain hover:border-white/[0.07]'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Чат</span>
             {unreadChat > 0 && (
-              <span className="min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center">
+              <span className="min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {unreadChat > 99 ? '99+' : unreadChat}
               </span>
             )}
@@ -362,27 +364,32 @@ export default function App() {
           <button
             onClick={() => setShowLogs((v) => !v)}
             title="Журнал событий"
-            className={`w-8 h-7 flex items-center justify-center rounded transition-colors ${
-              showLogs ? 'bg-brand/25 text-brand' : 'text-textMuted hover:bg-white/10 hover:text-textMain'
+            className={`w-7 h-7 flex items-center justify-center rounded-md border transition-all ${
+              showLogs
+                ? 'bg-brand/20 text-brand border-brand/40'
+                : 'text-textMuted border-transparent hover:bg-white/[0.06] hover:text-textMain'
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
           </button>
+
+          <div className="w-px h-4 bg-white/[0.08] mx-1" />
+
           <button
             onClick={WindowControls.minimize}
-            className="w-9 h-7 flex items-center justify-center text-textMuted hover:bg-white/10 hover:text-textMain rounded transition-colors"
+            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-white/[0.07] hover:text-textMain rounded-md transition-colors"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={WindowControls.toggleMaximize}
-            className="w-9 h-7 flex items-center justify-center text-textMuted hover:bg-white/10 hover:text-textMain rounded transition-colors"
+            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-white/[0.07] hover:text-textMain rounded-md transition-colors"
           >
             <Square className="w-3 h-3" />
           </button>
           <button
             onClick={WindowControls.close}
-            className="w-9 h-7 flex items-center justify-center text-textMuted hover:bg-danger hover:text-white rounded transition-colors"
+            className="w-8 h-7 flex items-center justify-center text-textMuted hover:bg-danger hover:text-white rounded-md transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -392,7 +399,7 @@ export default function App() {
       {/* Main Layout */}
       <div className="flex flex-1 min-h-0">
         {/* Left Navigation Rail */}
-        <aside className="w-16 bg-rail border-r border-black/30 flex flex-col items-center py-3 gap-2 shrink-0">
+        <aside className="w-[70px] bg-rail border-r border-white/[0.06] flex flex-col items-center py-3 gap-1.5 shrink-0">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -401,16 +408,17 @@ export default function App() {
                 key={item.id}
                 onClick={() => setTab(item.id)}
                 title={item.label}
-                className={`group relative w-11 h-11 rounded-2xl flex flex-col items-center justify-center transition-all ${
+                className={`group relative w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all ${
                   active
-                    ? 'bg-brand text-white rounded-xl shadow-md shadow-brand/30'
-                    : 'bg-panel text-textMuted hover:bg-brand/20 hover:text-textMain hover:rounded-xl'
+                    ? 'bg-brand/15 text-textMain border border-brand/35 shadow-glowBrand'
+                    : 'text-textMuted border border-transparent hover:bg-white/[0.04] hover:text-textSub'
                 }`}
               >
                 {active && (
-                  <span className="absolute -left-2.5 w-1 h-6 bg-white rounded-r-full" />
+                  <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 w-[3px] h-6 bg-brand rounded-r-full shadow-glowBrand" />
                 )}
-                <Icon className="w-5 h-5" />
+                <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#828fff]' : ''}`} />
+                <span className="text-[10px] font-medium leading-none tracking-tight">{item.label}</span>
               </button>
             );
           })}
@@ -430,35 +438,43 @@ export default function App() {
             title={snap.hosting ? 'Остановить хостинг' : 'Запустить хостинг'}
             className={`w-11 h-11 rounded-xl flex items-center justify-center border transition-all ${
               snap.hosting
-                ? 'bg-ok/20 border-ok/50 text-ok hover:bg-ok/30'
-                : 'bg-panel border-borderSubtle text-textMuted hover:text-textMain hover:border-brand/50'
+                ? 'bg-ok/15 border-ok/45 text-okGlow shadow-glowOk hover:bg-ok/25'
+                : 'bg-panel border-white/[0.07] text-textMuted hover:text-textMain hover:border-brand/50'
             }`}
           >
-            <Power className="w-5 h-5" />
+            <Power className="w-[18px] h-[18px]" />
           </button>
         </aside>
 
         {/* Content Pane */}
-        <main className="flex-1 overflow-y-auto p-5 space-y-5 relative">
-          {/* Global Live Connected Guests Bar (Parsec-style: visible on every tab while hosting) */}
+        <main className="flex-1 overflow-y-auto p-6 space-y-5 relative ambient-bg">
+          {/* Global Live Connected Guests Bar (Parsec-style) */}
           {snap.room.guests.length > 0 && (
-            <div className="bg-elevated border border-ok/40 rounded-xl p-3.5 space-y-2.5 shadow-lg">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-ok flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-ok animate-pulse" />
-                  В эфире ({snap.room.guests.length}) — права меняются на лету
+            <div className="rounded-xl p-4 space-y-3 bg-gradient-to-br from-ok/[0.09] via-[#10141a] to-[#0e1015] border border-ok/35 shadow-glowOk">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-okGlow flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-okGlow animate-pulse" />
+                  В эфире ({snap.room.guests.length}) — права меняются мгновенно
                 </div>
                 <button
-                  onClick={() => runAction('echo-toggle', () => AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord))}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                  onClick={() =>
+                    runAction('echo-toggle', () =>
+                      AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord)
+                    )
+                  }
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all ${
                     snap.echo_cancel?.active
-                      ? 'bg-ok/15 border-ok/40 text-ok'
-                      : 'bg-panel border-borderSubtle text-textMuted hover:text-textMain'
+                      ? 'bg-ok/15 border-ok/40 text-okGlow'
+                      : 'bg-panel border-white/[0.08] text-textMuted hover:text-textMain'
                   }`}
                   title="Подавление эха Discord (как в Parsec)"
                 >
-                  {snap.echo_cancel?.active ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                  {snap.echo_cancel?.active ? 'Discord заглушён для друга' : 'Эхо-подавление выкл.'}
+                  {snap.echo_cancel?.active ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                  {snap.echo_cancel?.active ? 'Discord заглушён' : 'Эхо-подавление выкл.'}
                 </button>
               </div>
               <div className="space-y-2">
@@ -483,19 +499,22 @@ export default function App() {
 
           {/* Active Client Session Banner */}
           {snap.client.active && (
-            <div className="bg-elevated border border-brand/40 rounded-xl p-4 flex items-center justify-between shadow-lg">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-brand/20 flex items-center justify-center">
-                  <Monitor className="w-5 h-5 text-brand" />
+            <div className="rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-brand/[0.12] via-[#11131b] to-[#0e1015] border border-brand/40 shadow-glowBrand">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-brand/20 border border-brand/30 flex items-center justify-center shrink-0">
+                  <Monitor className="w-5 h-5 text-[#828fff]" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold flex items-center gap-2">
-                    <span>{snap.client.host_name || 'Удалённый ПК'}</span>
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full border ${routeBadge.bg} ${routeBadge.color}`}>
+                    <span className="truncate">{snap.client.host_name || 'Удалённый ПК'}</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1.5 shrink-0 ${routeBadge.bg} ${routeBadge.color}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${routeBadge.dot}`} />
                       {routeBadge.label}
                     </span>
                   </div>
-                  <div className="text-xs text-textMuted font-mono mt-0.5">
+                  <div className="text-xs text-textMuted font-mono tabular-nums mt-0.5 truncate">
                     {snap.client.stage === 'connecting_tunnel' && 'Поднимаем AmneziaWG туннель…'}
                     {snap.client.stage === 'pairing' && 'Авто-спаривание Moonlight (Zero-Touch)…'}
                     {snap.client.stage === 'streaming' &&
@@ -508,7 +527,7 @@ export default function App() {
               </div>
               <button
                 onClick={() => runAction('disconnect', () => AppAPI.disconnectClient())}
-                className="px-3.5 py-2 rounded-lg bg-danger/20 border border-danger/40 text-danger hover:bg-danger hover:text-white text-xs font-semibold transition-colors"
+                className="shrink-0 px-3.5 py-2 rounded-lg bg-danger/15 border border-danger/35 text-danger hover:bg-danger hover:text-white text-xs font-semibold transition-all"
               >
                 Отключиться
               </button>
@@ -517,14 +536,14 @@ export default function App() {
 
           {/* Setup Progress Bar */}
           {progress && (
-            <div className="bg-panel border border-brand/40 rounded-xl p-3.5 space-y-2">
+            <div className="surface-card rounded-xl p-4 space-y-2 border-brand/40">
               <div className="flex justify-between text-xs">
                 <span className="font-semibold text-textMain capitalize">{progress.component}</span>
-                <span className="font-mono text-brand">{progress.percent}%</span>
+                <span className="font-mono text-[#828fff] tabular-nums">{progress.percent}%</span>
               </div>
-              <div className="h-2 rounded-full bg-rail overflow-hidden">
+              <div className="h-1.5 rounded-full bg-rail overflow-hidden border border-white/[0.05]">
                 <div
-                  className="h-full bg-brand transition-all duration-200"
+                  className="h-full bg-gradient-to-r from-brand to-[#828fff] transition-all duration-200"
                   style={{ width: `${progress.percent}%` }}
                 />
               </div>
@@ -532,169 +551,14 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB: MY PCs */}
-          {tab === 'pcs' && (
-            <div className="space-y-5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-xl font-bold tracking-tight">Мои компьютеры</h1>
-                  <p className="text-xs text-textMuted mt-0.5">
-                    Подключайся к своим ПК в 1 клик поверх зашифрованного userspace-туннеля
-                  </p>
-                </div>
-                <button
-                  onClick={() => runAction('refresh-srv', () => AppAPI.reconnectServer())}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-panel border border-borderSubtle text-xs text-textSub hover:border-brand/50 transition-colors"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Обновить
-                </button>
-              </div>
-
-              {/* This PC Host Card */}
-              <div className="bg-panel border border-borderSubtle rounded-xl p-4 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
-                      snap.hosting
-                        ? 'bg-ok/15 border-ok/40 text-ok'
-                        : 'bg-elevated border-borderSubtle text-textMuted'
-                    }`}
-                  >
-                    <Monitor className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm">{snap.settings.device_name}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-brand/20 text-brand font-medium">
-                        Этот ПК
-                      </span>
-                    </div>
-                    <div className="text-xs text-textMuted mt-0.5 font-mono">
-                      {snap.hosting
-                        ? `Хостинг включён • ${snap.host_engine || 'host'} • порт ${snap.settings.host_base_port}`
-                        : snap.runtime.active_host_engine
-                          ? `Готов (${snap.runtime.active_host_engine}) • нажмите «Включить хостинг»`
-                          : 'Хост-движок не установлен — перейдите во вкладку «Рантайм»'}
-                    </div>
-                    {snap.host_error && (
-                      <div className="text-xs text-danger mt-1">{snap.host_error}</div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => copyText('owner', snap.settings.owner_token)}
-                    title="Скопировать токен владельца для привязки второго ПК"
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-elevated border border-borderSubtle text-xs text-textSub hover:border-brand/60 transition-colors"
-                  >
-                    {copiedKey === 'owner' ? (
-                      <Check className="w-3.5 h-3.5 text-ok" />
-                    ) : (
-                      <KeyRound className="w-3.5 h-3.5" />
-                    )}
-                    Код привязки
-                  </button>
-                  <button
-                    disabled={busy === 'toggle-host'}
-                    onClick={() =>
-                      runAction(
-                        'toggle-host',
-                        () => (snap.hosting ? AppAPI.stopHosting() : AppAPI.startHosting()),
-                        snap.hosting ? 'Хостинг остановлен' : 'Хостинг запущен'
-                      )
-                    }
-                    className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                      snap.hosting
-                        ? 'bg-elevated border border-borderSubtle text-textSub hover:bg-danger/20 hover:text-danger hover:border-danger/40'
-                        : 'bg-brand hover:bg-brandHover text-white'
-                    }`}
-                  >
-                    {snap.hosting ? (
-                      <>
-                        <StopIcon className="w-3.5 h-3.5" />
-                        Остановить
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5" />
-                        Включить хостинг
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Remote Personal Hosts Grid */}
-              {snap.my_hosts.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {snap.my_hosts.map((h) => (
-                    <div
-                      key={h.device_id}
-                      className="bg-panel border border-borderSubtle rounded-xl p-4 flex flex-col justify-between gap-4 hover:border-brand/50 transition-colors"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="relative w-10 h-10 rounded-lg bg-elevated flex items-center justify-center">
-                            <Monitor className="w-5 h-5 text-textSub" />
-                            <span
-                              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-panel ${
-                                h.host_ready ? 'bg-ok' : 'bg-warn'
-                              }`}
-                            />
-                          </div>
-                          <div>
-                            <div className="text-sm font-semibold">{h.device_name}</div>
-                            <div className="text-[11px] text-textMuted font-mono">
-                              {h.gpu || h.engine_name || `ID ${h.device_id.slice(0, 8)}`}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                            h.host_ready ? 'bg-ok/15 text-ok' : 'bg-warn/15 text-warn'
-                          }`}
-                        >
-                          {h.host_ready ? 'Онлайн' : 'Ожидание'}
-                        </span>
-                      </div>
-
-                      <button
-                        disabled={busy === `conn-${h.device_id}`}
-                        onClick={() =>
-                          runAction(`conn-${h.device_id}`, () =>
-                            AppAPI.connectPersonalHost(h.device_id)
-                          )
-                        }
-                        className="w-full py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold transition-colors"
-                      >
-                        Подключиться
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-elevated border border-dashed border-borderSubtle rounded-xl p-8 text-center">
-                  <Monitor className="w-8 h-8 text-textMuted mx-auto mb-2.5 opacity-60" />
-                  <div className="text-sm font-semibold text-textSub">Других ваших ПК пока не видно</div>
-                  <p className="text-xs text-textMuted max-w-md mx-auto mt-1">
-                    Скопируйте «Код привязки» выше и вставьте его в «Настройки → Токен владельца»
-                    на своём втором ПК — он появится здесь автоматически.
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* TAB: COOP / SHARE */}
           {tab === 'coop' && (
-            <div className="space-y-5">
-              <div className="flex items-center justify-between gap-3">
+            <div className="space-y-5 max-w-4xl">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-xl font-bold tracking-tight">Кооп и шеринг экрана</h1>
-                  <p className="text-xs text-textMuted mt-0.5">
-                    Работает с Radmin VPN без всякого VPS — просто создай код и скинь другу
+                  <h1 className="text-2xl font-semibold tracking-tight text-textMain">Кооп и шеринг экрана</h1>
+                  <p className="text-xs text-textMuted mt-1">
+                    P2P-туннель поверх Radmin VPN без VPS и проброса портов
                   </p>
                 </div>
                 <button
@@ -711,33 +575,39 @@ export default function App() {
                         : 'Встроенный сервер запущен'
                     )
                   }
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border transition-all shrink-0 ${
                     snap.local_server?.running
-                      ? 'bg-ok/15 border-ok/40 text-ok hover:bg-ok/25'
-                      : 'bg-panel border-borderSubtle text-textSub hover:border-brand/60'
+                      ? 'bg-ok/15 border-ok/40 text-okGlow shadow-glowOk hover:bg-ok/25'
+                      : 'surface-card text-textSub hover:border-brand/50 hover:text-textMain'
                   }`}
                 >
-                  <Server className="w-3.5 h-3.5" />
-                  {snap.local_server?.running
-                    ? `${snap.local_server.is_radmin ? 'Radmin' : 'LAN'}: ${snap.local_server.public_ip}`
-                    : `Включить сервер (${snap.local_server?.is_radmin ? 'Radmin ' + snap.local_server.public_ip : 'Radmin / LAN'})`}
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      snap.local_server?.running ? 'bg-okGlow animate-pulse' : 'bg-textMuted'
+                    }`}
+                  />
+                  <span className="font-mono tabular-nums">
+                    {snap.local_server?.running
+                      ? `${snap.local_server.is_radmin ? 'Radmin' : 'LAN'} ${snap.local_server.public_ip}`
+                      : `Сервер (${snap.local_server?.is_radmin ? snap.local_server.public_ip : 'Radmin / LAN'})`}
+                  </span>
                 </button>
               </div>
 
               {/* Join Friend's Room */}
-              <div className="bg-panel border border-borderSubtle rounded-xl p-4 space-y-3">
+              <div className="surface-card rounded-2xl p-5 space-y-3.5">
                 <div>
-                  <div className="text-sm font-semibold">Подключиться к другу</div>
-                  <div className="text-xs text-textMuted">
-                    Вставь инвайт от друга (например <span className="font-mono text-textSub">26.x.x.x#749-281</span> или просто 6 цифр)
+                  <div className="text-sm font-semibold tracking-tight">Подключиться к другу</div>
+                  <div className="text-xs text-textMuted mt-0.5">
+                    Вставь инвайт вида <span className="font-mono text-textSub">26.x.x.x#749-281</span> или 6 цифр
                   </div>
                 </div>
-                <div className="flex gap-2.5">
+                <div className="flex gap-2">
                   <input
                     value={joinCode}
                     onChange={(e) => setJoinCode(formatCodeInput(e.target.value))}
                     placeholder="26.142.15.88#749-281"
-                    className="flex-1 bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-4 py-2.5 font-mono text-base tracking-wide text-center text-textMain placeholder:text-textMuted/40"
+                    className="flex-1 input-field rounded-xl px-4 py-3 font-mono text-base tracking-wide text-center text-textMain placeholder:text-textMuted/35 tabular-nums"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && isValidJoinInput(joinCode)) {
                         runAction('join', () => AppAPI.joinRoom(joinCode));
@@ -745,9 +615,25 @@ export default function App() {
                     }}
                   />
                   <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const txt = await navigator.clipboard.readText();
+                        if (txt) setJoinCode(formatCodeInput(txt));
+                      } catch {
+                        notify('err', 'Не удалось прочитать буфер обмена');
+                      }
+                    }}
+                    title="Вставить из буфера"
+                    className="px-3.5 rounded-xl bg-elevated border border-white/[0.08] hover:border-brand/50 text-textSub hover:text-textMain flex items-center gap-1.5 text-xs font-medium transition-all"
+                  >
+                    <ClipboardPaste className="w-4 h-4" />
+                    <span className="hidden sm:inline">Вставить</span>
+                  </button>
+                  <button
                     disabled={busy === 'join' || !isValidJoinInput(joinCode)}
                     onClick={() => runAction('join', () => AppAPI.joinRoom(joinCode))}
-                    className="px-6 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-40 text-white text-sm font-semibold transition-colors"
+                    className="px-7 rounded-xl bg-gradient-to-b from-[#6c78e0] to-brand hover:from-[#7c87ea] hover:to-[#6571db] disabled:opacity-35 text-white text-sm font-semibold shadow-glowBrand transition-all"
                   >
                     Войти
                   </button>
@@ -755,18 +641,18 @@ export default function App() {
               </div>
 
               {/* Host Invite Room */}
-              <div className="bg-panel border border-borderSubtle rounded-xl p-4 space-y-4">
-                <div className="flex items-center justify-between">
+              <div className="surface-card rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold">Пригласить друга на этот ПК</div>
-                    <div className="text-xs text-textMuted">
-                      Выбери права доступа — для Apollo они применяются автоматически
+                    <div className="text-sm font-semibold tracking-tight">Пригласить друга на этот ПК</div>
+                    <div className="text-xs text-textMuted mt-0.5">
+                      Права можно переключать прямо во время стрима
                     </div>
                   </div>
                   {snap.room.active && (
                     <button
                       onClick={() => runAction('close-room', () => AppAPI.closeRoom(), 'Комната закрыта')}
-                      className="text-xs text-danger hover:underline"
+                      className="text-xs text-danger/90 hover:text-danger hover:underline transition-colors"
                     >
                       Закрыть комнату
                     </button>
@@ -785,20 +671,32 @@ export default function App() {
                         onClick={() => {
                           setRoomPreset(key);
                           if (snap.room.active) {
-                            runAction('room-preset', () => AppAPI.setRoomPreset(key), `Пресет для новых гостей: ${meta.label}`);
+                            runAction(
+                              'room-preset',
+                              () => AppAPI.setRoomPreset(key),
+                              `Пресет для новых гостей: ${meta.label}`
+                            );
                           }
                         }}
-                        className={`text-left p-3 rounded-xl border transition-all ${
+                        className={`text-left p-3.5 rounded-xl border transition-all ${
                           active
-                            ? 'bg-brand/15 border-brand text-textMain'
-                            : 'bg-elevated border-borderSubtle text-textSub hover:border-brand/40'
+                            ? 'bg-brand/[0.13] border-brand/55 text-textMain shadow-glowBrand'
+                            : 'bg-[#0d0e12] border-white/[0.06] text-textSub hover:border-white/15 hover:bg-elevated'
                         }`}
                       >
-                        <div className="flex items-center gap-2 text-xs font-semibold">
-                          <Icon className={`w-4 h-4 ${active ? 'text-brand' : 'text-textMuted'}`} />
+                        <div className="flex items-center gap-2.5 text-xs font-semibold">
+                          <div
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center border ${
+                              active
+                                ? 'bg-brand/25 border-brand/40 text-[#9aa5ff]'
+                                : 'bg-white/[0.03] border-white/[0.07] text-textMuted'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </div>
                           {meta.label}
                         </div>
-                        <div className="text-[11px] text-textMuted mt-1">{meta.desc}</div>
+                        <div className="text-[11px] text-textMuted mt-2 leading-snug">{meta.desc}</div>
                       </button>
                     );
                   })}
@@ -814,23 +712,23 @@ export default function App() {
                         'Код комнаты создан'
                       )
                     }
-                    className="w-full py-2.5 rounded-lg bg-ok hover:bg-ok/90 text-white text-sm font-semibold transition-colors"
+                    className="w-full py-3 rounded-xl bg-gradient-to-b from-[#2eb850] to-ok hover:from-[#36c95b] hover:to-[#29ad47] disabled:opacity-50 text-white text-sm font-semibold shadow-glowOk transition-all"
                   >
-                    Создать код комнаты
+                    {busy === 'create-room' ? 'Запускаем сервер и хост…' : 'Создать код комнаты'}
                   </button>
                 ) : (
-                  <div className="bg-rail border border-ok/40 rounded-xl p-4 flex items-center justify-between gap-3">
+                  <div className="rounded-xl p-4 flex items-center justify-between gap-3 bg-gradient-to-br from-ok/[0.11] via-[#0d1014] to-[#0a0c10] border border-ok/35">
                     <div className="min-w-0">
-                      <div className="text-[11px] text-textMuted uppercase tracking-wider">
-                        Скинь эту строчку другу ({PRESET_META[snap.room.preset]?.label})
+                      <div className="text-[10px] font-semibold text-okGlow/90 uppercase tracking-widest">
+                        Инвайт для друга • {PRESET_META[snap.room.preset]?.label}
                       </div>
-                      <div className="text-2xl font-mono font-bold tracking-wider text-ok mt-0.5 truncate">
+                      <div className="text-2xl font-mono font-bold tracking-wider text-textMain mt-1 truncate tabular-nums">
                         {snap.room.invite_string || snap.room.room_code}
                       </div>
                     </div>
                     <button
                       onClick={() => copyText('room', snap.room.invite_string || snap.room.room_code)}
-                      className="shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand hover:bg-brandHover text-white text-xs font-semibold transition-colors"
+                      className="shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand hover:bg-brandHover text-white text-xs font-semibold shadow-glowBrand transition-all"
                     >
                       {copiedKey === 'room' ? (
                         <>
@@ -838,23 +736,23 @@ export default function App() {
                         </>
                       ) : (
                         <>
-                          <Copy className="w-4 h-4" /> Копировать для друга
+                          <Copy className="w-4 h-4" /> Копировать
                         </>
                       )}
                     </button>
                   </div>
                 )}
 
-                {/* Parsec-style Discord Echo Cancelling Card */}
-                <div className="bg-elevated border border-borderSubtle rounded-xl p-3.5 flex items-center justify-between gap-3">
+                {/* Echo Cancelling Toggle */}
+                <div className="bg-[#0d0e12] border border-white/[0.06] rounded-xl p-3.5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-lg flex items-center justify-center border shrink-0 ${
                         snap.echo_cancel?.active
-                          ? 'bg-ok/15 border-ok/40 text-ok'
+                          ? 'bg-ok/15 border-ok/40 text-okGlow'
                           : snap.settings.echo_cancel_discord && snap.echo_cancel?.available
-                            ? 'bg-brand/15 border-brand/40 text-brand'
-                            : 'bg-panel border-borderSubtle text-textMuted'
+                            ? 'bg-brand/15 border-brand/35 text-[#9aa5ff]'
+                            : 'bg-panel border-white/[0.07] text-textMuted'
                       }`}
                     >
                       {snap.echo_cancel?.active || snap.settings.echo_cancel_discord ? (
@@ -864,47 +762,41 @@ export default function App() {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold">Не передавать Discord другу (Echo Cancelling)</div>
-                      <div className="text-[11px] text-textMuted truncate">
+                      <div className="text-xs font-semibold text-textMain">
+                        Не передавать Discord другу (Echo Cancelling)
+                      </div>
+                      <div className="text-[11px] text-textMuted truncate mt-0.5">
                         {snap.echo_cancel?.active
-                          ? `Активно • ${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name} (ты слышишь всё, друг — без Discord)`
+                          ? `Активно • ${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name}`
                           : !snap.settings.echo_cancel_discord
                             ? 'Выключено — передаётся весь системный звук'
                             : snap.echo_cancel?.available
-                              ? `Готово (${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name}) — включится само при заходе друга`
+                              ? `Готово (${snap.echo_cancel.virtual_device_name} → ${snap.echo_cancel.real_device_name})`
                               : snap.echo_cancel?.error || 'Не найден Steam Streaming Speakers или VB-Cable'}
                       </div>
                     </div>
                   </div>
-                  <button
+                  <ToggleSwitch
+                    checked={snap.settings.echo_cancel_discord}
                     disabled={busy === 'echo-toggle'}
-                    onClick={() =>
+                    onChange={(next) =>
                       runAction(
                         'echo-toggle',
-                        () => AppAPI.setEchoCancelDiscord(!snap.settings.echo_cancel_discord),
-                        !snap.settings.echo_cancel_discord
-                          ? 'Подавление эха Discord включено'
-                          : 'Подавление эха Discord выключено'
+                        () => AppAPI.setEchoCancelDiscord(next),
+                        next ? 'Подавление эха Discord включено' : 'Подавление эха Discord выключено'
                       )
                     }
-                    className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                      snap.settings.echo_cancel_discord
-                        ? 'bg-ok/20 border-ok/50 text-ok hover:bg-ok/30'
-                        : 'bg-panel border-borderSubtle text-textMuted hover:border-brand/50 hover:text-textMain'
-                    }`}
-                  >
-                    {snap.settings.echo_cancel_discord ? 'Вкл' : 'Выкл'}
-                  </button>
+                  />
                 </div>
 
                 {/* Active Guests List */}
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-textMuted uppercase tracking-wider">
+                <div className="space-y-2 pt-1">
+                  <div className="text-[10px] font-semibold text-textMuted uppercase tracking-widest">
                     Подключённые гости ({snap.room.guests.length})
                   </div>
                   {snap.room.guests.length === 0 ? (
-                    <div className="text-xs text-textMuted bg-elevated rounded-lg p-3 text-center">
-                      Пока никто не подключился
+                    <div className="text-xs text-textMuted bg-[#0d0e12] border border-dashed border-white/[0.08] rounded-xl p-4 text-center">
+                      Пока никто не подключился — скинь инвайт другу
                     </div>
                   ) : (
                     snap.room.guests.map((g) => (
@@ -928,19 +820,176 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB: RUNTIME */}
-          {tab === 'runtime' && (
-            <div className="space-y-5">
+          {/* TAB: MY PCs */}
+          {tab === 'pcs' && (
+            <div className="space-y-5 max-w-4xl">
               <div className="flex items-center justify-between">
                 <div>
-                  <h1 className="text-xl font-bold tracking-tight">Рантайм и драйверы</h1>
-                  <p className="text-xs text-textMuted mt-0.5">
-                    Всё качается с официальных GitHub Releases в %LOCALAPPDATA%\WarpLink\runtime
+                  <h1 className="text-2xl font-semibold tracking-tight">Мои компьютеры</h1>
+                  <p className="text-xs text-textMuted mt-1">
+                    Подключайся к своим ПК в 1 клик поверх зашифрованного туннеля
+                  </p>
+                </div>
+                <button
+                  onClick={() => runAction('refresh-srv', () => AppAPI.reconnectServer())}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-card text-xs text-textSub hover:border-brand/50 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Обновить
+                </button>
+              </div>
+
+              {/* This PC Host Card */}
+              <div className="surface-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div
+                    className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
+                      snap.hosting
+                        ? 'bg-ok/15 border-ok/40 text-okGlow shadow-glowOk'
+                        : 'bg-[#0d0e12] border-white/[0.08] text-textMuted'
+                    }`}
+                  >
+                    <Monitor className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm">{snap.settings.device_name}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-brand/15 border border-brand/30 text-[#9aa5ff] font-medium">
+                        Этот ПК
+                      </span>
+                    </div>
+                    <div className="text-xs text-textMuted mt-0.5 font-mono tabular-nums">
+                      {snap.hosting
+                        ? `Хостинг включён • ${snap.host_engine || 'host'} • порт ${snap.settings.host_base_port}`
+                        : snap.runtime.active_host_engine
+                          ? `Готов (${snap.runtime.active_host_engine}) • нажми «Включить хостинг»`
+                          : 'Хост-движок не установлен — перейди во вкладку «Рантайм»'}
+                    </div>
+                    {snap.host_error && (
+                      <div className="text-xs text-danger mt-1">{snap.host_error}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => copyText('owner', snap.settings.owner_token)}
+                    title="Скопировать токен владельца для привязки второго ПК"
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0d0e12] border border-white/[0.08] text-xs text-textSub hover:border-brand/50 transition-colors"
+                  >
+                    {copiedKey === 'owner' ? (
+                      <Check className="w-3.5 h-3.5 text-okGlow" />
+                    ) : (
+                      <KeyRound className="w-3.5 h-3.5" />
+                    )}
+                    Код привязки
+                  </button>
+                  <button
+                    disabled={busy === 'toggle-host'}
+                    onClick={() =>
+                      runAction(
+                        'toggle-host',
+                        () => (snap.hosting ? AppAPI.stopHosting() : AppAPI.startHosting()),
+                        snap.hosting ? 'Хостинг остановлен' : 'Хостинг запущен'
+                      )
+                    }
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+                      snap.hosting
+                        ? 'bg-elevated border border-white/[0.1] text-textSub hover:bg-danger/15 hover:text-danger hover:border-danger/40'
+                        : 'bg-brand hover:bg-brandHover text-white shadow-glowBrand'
+                    }`}
+                  >
+                    {snap.hosting ? (
+                      <>
+                        <StopIcon className="w-3.5 h-3.5" />
+                        Остановить
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        Включить хостинг
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Remote Personal Hosts Grid */}
+              {snap.my_hosts.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {snap.my_hosts.map((h) => (
+                    <div
+                      key={h.device_id}
+                      className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-4 hover:border-brand/45 transition-all"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="relative w-10 h-10 rounded-lg bg-[#0d0e12] border border-white/[0.07] flex items-center justify-center">
+                            <Monitor className="w-5 h-5 text-textSub" />
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-panel ${
+                                h.host_ready ? 'bg-okGlow' : 'bg-warn'
+                              }`}
+                            />
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold">{h.device_name}</div>
+                            <div className="text-[11px] text-textMuted font-mono">
+                              {h.gpu || h.engine_name || `ID ${h.device_id.slice(0, 8)}`}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${
+                            h.host_ready
+                              ? 'bg-ok/15 border-ok/35 text-okGlow'
+                              : 'bg-warn/15 border-warn/35 text-warn'
+                          }`}
+                        >
+                          {h.host_ready ? 'Онлайн' : 'Ожидание'}
+                        </span>
+                      </div>
+
+                      <button
+                        disabled={busy === `conn-${h.device_id}`}
+                        onClick={() =>
+                          runAction(`conn-${h.device_id}`, () =>
+                            AppAPI.connectPersonalHost(h.device_id)
+                          )
+                        }
+                        className="w-full py-2.5 rounded-xl bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold shadow-glowBrand transition-all"
+                      >
+                        Подключиться
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl p-10 text-center bg-[#0d0e12] border border-dashed border-white/[0.08]">
+                  <Monitor className="w-8 h-8 text-textMuted mx-auto mb-3 opacity-50" />
+                  <div className="text-sm font-semibold text-textSub">Других ваших ПК пока не видно</div>
+                  <p className="text-xs text-textMuted max-w-md mx-auto mt-1.5 leading-relaxed">
+                    Скопируй «Код привязки» выше и вставь его в «Опции → Токен владельца» на своём
+                    втором ПК — он появится здесь автоматически.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: RUNTIME */}
+          {tab === 'runtime' && (
+            <div className="space-y-5 max-w-4xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h1 className="text-2xl font-semibold tracking-tight">Рантайм и драйверы</h1>
+                  <p className="text-xs text-textMuted mt-1 font-mono">
+                    %LOCALAPPDATA%\WarpLink\runtime
                   </p>
                 </div>
                 <button
                   onClick={() => runAction('ref-rt', () => AppAPI.refreshRuntime())}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-panel border border-borderSubtle text-xs text-textSub hover:border-brand/50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-card text-xs text-textSub hover:border-brand/50"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Пересканировать
@@ -961,7 +1010,7 @@ export default function App() {
                 />
                 <RuntimeRow
                   title="Apollo (рекомендуемый хост)"
-                  desc="Даёт права по клиенту (другу только геймпад) и встроенный виртуальный монитор SudoVDA. Нужен разовый UAC."
+                  desc="Даёт живые права по клиенту (Геймпад / Клава / Мышь) и виртуальный монитор SudoVDA."
                   ok={snap.runtime.apollo_installed}
                   path={snap.runtime.apollo_path}
                   actionLabel={snap.runtime.apollo_installed ? 'Переустановить' : 'Скачать и установить'}
@@ -983,7 +1032,7 @@ export default function App() {
                     )
                   }
                 />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <DriverPill
                     name="ViGEmBus (геймпады)"
                     installed={snap.runtime.vigembus_installed}
@@ -1003,14 +1052,14 @@ export default function App() {
           {tab === 'settings' && (
             <div className="space-y-5 max-w-2xl">
               <div>
-                <h1 className="text-xl font-bold tracking-tight">Настройки</h1>
-                <p className="text-xs text-textMuted mt-0.5">
-                  Сервер сигналинга VPS, параметры обфускации и качество стрима
+                <h1 className="text-2xl font-semibold tracking-tight">Настройки</h1>
+                <p className="text-xs text-textMuted mt-1">
+                  Сеть, качество стрима, управление мышью и подавление эха
                 </p>
               </div>
 
-              <div className="bg-panel border border-borderSubtle rounded-xl p-4 space-y-4">
-                <div className="text-sm font-semibold">Сеть и VPS-сервер</div>
+              <div className="surface-card rounded-2xl p-5 space-y-4">
+                <div className="text-sm font-semibold tracking-tight">Сеть и сервер сигналинга</div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <Field label="Имя этого ПК">
                     <input
@@ -1018,7 +1067,7 @@ export default function App() {
                       onChange={(e) =>
                         setDraftSettings({ ...settings, device_name: e.target.value })
                       }
-                      className="w-full bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
                     />
                   </Field>
                   <Field label="Базовый порт хоста (Apollo/Sunshine)">
@@ -1028,10 +1077,10 @@ export default function App() {
                       onChange={(e) =>
                         setDraftSettings({
                           ...settings,
-                          host_base_port: Number(e.target.value) || 47989,
+                          host_base_port: Number(e.target.value) || 48200,
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs font-mono"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-textMain"
                     />
                   </Field>
                 </div>
@@ -1042,7 +1091,7 @@ export default function App() {
                       value={settings.server_url}
                       onChange={(e) => setDraftSettings({ ...settings, server_url: e.target.value })}
                       placeholder="wss://warplink.example.com/ws"
-                      className="flex-1 bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs font-mono"
+                      className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono text-textMain"
                     />
                     <button
                       onClick={async () => {
@@ -1055,7 +1104,7 @@ export default function App() {
                           notify('err', String(e));
                         }
                       }}
-                      className="px-3 py-2 rounded-lg bg-elevated border border-borderSubtle text-xs hover:border-brand/50 whitespace-nowrap"
+                      className="px-3.5 py-2 rounded-lg bg-elevated border border-white/[0.08] text-xs hover:border-brand/50 whitespace-nowrap tabular-nums transition-colors"
                     >
                       Пинг {pingTest ? `(${pingTest})` : ''}
                     </button>
@@ -1067,50 +1116,39 @@ export default function App() {
                     <input
                       value={settings.owner_token}
                       onChange={(e) => setDraftSettings({ ...settings, owner_token: e.target.value })}
-                      className="flex-1 bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs font-mono"
+                      className="flex-1 input-field rounded-lg px-3 py-2 text-xs font-mono text-textMain"
                     />
                     <button
                       onClick={() => copyText('tok', settings.owner_token)}
-                      className="px-3 py-2 rounded-lg bg-elevated border border-borderSubtle text-xs hover:border-brand/50"
+                      className="px-3 py-2 rounded-lg bg-elevated border border-white/[0.08] text-xs hover:border-brand/50 transition-colors"
                     >
-                      {copiedKey === 'tok' ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'tok' ? (
+                        <Check className="w-3.5 h-3.5 text-okGlow" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   </div>
                 </Field>
 
-                <div className="flex items-center justify-between pt-1">
-                  <div>
-                    <div className="text-xs font-medium">Подавление эха Discord (как в Parsec)</div>
-                    <div className="text-[11px] text-textMuted">
-                      Вырезает Discord/Telegram из стрима другу через виртуальный WASAPI-мост
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
+                <div className="pt-2 border-t border-white/[0.06] space-y-3">
+                  <ToggleRow
+                    title="Подавление эха Discord (как в Parsec)"
+                    desc="Вырезает Discord/Telegram из стрима другу через виртуальный WASAPI-мост"
                     checked={settings.echo_cancel_discord}
-                    onChange={(e) => setDraftSettings({ ...settings, echo_cancel_discord: e.target.checked })}
-                    className="w-4 h-4 accent-brand cursor-pointer"
+                    onChange={(v) => setDraftSettings({ ...settings, echo_cancel_discord: v })}
                   />
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <div>
-                    <div className="text-xs font-medium">Принудительный релей (обход жёсткого NAT/DPI)</div>
-                    <div className="text-[11px] text-textMuted">
-                      Отключает P2P hole-punching и пускает трафик сразу через VPS-релей
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
+                  <ToggleRow
+                    title="Принудительный релей (обход жёсткого NAT/DPI)"
+                    desc="Отключает P2P hole-punching и пускает трафик сразу через релей"
                     checked={settings.prefer_relay}
-                    onChange={(e) => setDraftSettings({ ...settings, prefer_relay: e.target.checked })}
-                    className="w-4 h-4 accent-brand cursor-pointer"
+                    onChange={(v) => setDraftSettings({ ...settings, prefer_relay: v })}
                   />
                 </div>
               </div>
 
-              <div className="bg-panel border border-borderSubtle rounded-xl p-4 space-y-4">
-                <div className="text-sm font-semibold">Качество стрима (Moonlight)</div>
+              <div className="surface-card rounded-2xl p-5 space-y-4">
+                <div className="text-sm font-semibold tracking-tight">Качество стрима (Moonlight)</div>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   <Field label="Разрешение">
                     <select
@@ -1121,7 +1159,7 @@ export default function App() {
                           stream: { ...settings.stream, resolution: e.target.value },
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
                     >
                       <option value="1280x720">1280×720 (HD)</option>
                       <option value="1920x1080">1920×1080 (FHD)</option>
@@ -1138,7 +1176,7 @@ export default function App() {
                           stream: { ...settings.stream, fps: Number(e.target.value) },
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain tabular-nums"
                     >
                       <option value={30}>30 FPS</option>
                       <option value={60}>60 FPS</option>
@@ -1159,7 +1197,7 @@ export default function App() {
                           stream: { ...settings.stream, bitrate_kbps: Number(e.target.value) || 25000 },
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs font-mono"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-textMain"
                     />
                   </Field>
                   <Field label="Видеокодек">
@@ -1171,7 +1209,7 @@ export default function App() {
                           stream: { ...settings.stream, video_codec: e.target.value },
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
                     >
                       <option value="auto">Авто</option>
                       <option value="H.264">H.264</option>
@@ -1188,7 +1226,7 @@ export default function App() {
                           stream: { ...settings.stream, display_mode: e.target.value },
                         })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
                     >
                       <option value="borderless">Без рамки</option>
                       <option value="fullscreen">Полный экран</option>
@@ -1201,7 +1239,7 @@ export default function App() {
                       onChange={(e) =>
                         setDraftSettings({ ...settings, host_engine_mode: e.target.value })
                       }
-                      className="w-full bg-rail border border-borderSubtle rounded-lg px-3 py-2 text-xs"
+                      className="w-full input-field rounded-lg px-3 py-2 text-xs text-textMain"
                     >
                       <option value="auto">Авто (Apollo → Sunshine)</option>
                       <option value="apollo">Только Apollo</option>
@@ -1210,66 +1248,51 @@ export default function App() {
                   </Field>
                 </div>
 
-                <div className="flex flex-wrap gap-5 pt-1 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.stream.multi_controller}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, multi_controller: e.target.checked },
-                        })
-                      }
-                      className="accent-brand"
-                    />
-                    Мульти-геймпад
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.stream.performance_overlay}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, performance_overlay: e.target.checked },
-                        })
-                      }
-                      className="accent-brand"
-                    />
-                    Оверлей FPS/задержки
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.stream.hdr}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, hdr: e.target.checked },
-                        })
-                      }
-                      className="accent-brand"
-                    />
-                    HDR
-                  </label>
-                  <label
-                    className="flex items-center gap-2 cursor-pointer"
-                    title="Включает --absolute-mouse в Moonlight: точные клики для рабочего стола и автоматизации ИИ (для 3D-шутеров лучше выключать)"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={settings.stream.absolute_mouse}
-                      onChange={(e) =>
-                        setDraftSettings({
-                          ...settings,
-                          stream: { ...settings.stream, absolute_mouse: e.target.checked },
-                        })
-                      }
-                      className="accent-brand"
-                    />
-                    Абсолютная мышь (рабочий стол / ИИ)
-                  </label>
+                <div className="pt-2 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <ToggleRow
+                    title="Мульти-геймпад"
+                    desc="Несколько контроллеров в коопе"
+                    checked={settings.stream.multi_controller}
+                    onChange={(v) =>
+                      setDraftSettings({
+                        ...settings,
+                        stream: { ...settings.stream, multi_controller: v },
+                      })
+                    }
+                  />
+                  <ToggleRow
+                    title="Оверлей FPS / задержки"
+                    desc="Статистика поверх видео"
+                    checked={settings.stream.performance_overlay}
+                    onChange={(v) =>
+                      setDraftSettings({
+                        ...settings,
+                        stream: { ...settings.stream, performance_overlay: v },
+                      })
+                    }
+                  />
+                  <ToggleRow
+                    title="HDR"
+                    desc="Если поддерживается монитором"
+                    checked={settings.stream.hdr}
+                    onChange={(v) =>
+                      setDraftSettings({
+                        ...settings,
+                        stream: { ...settings.stream, hdr: v },
+                      })
+                    }
+                  />
+                  <ToggleRow
+                    title="Абсолютная мышь (рабочий стол / ИИ)"
+                    desc="Точные 1:1 клики без Raw Input"
+                    checked={settings.stream.absolute_mouse}
+                    onChange={(v) =>
+                      setDraftSettings({
+                        ...settings,
+                        stream: { ...settings.stream, absolute_mouse: v },
+                      })
+                    }
+                  />
                 </div>
               </div>
 
@@ -1285,7 +1308,7 @@ export default function App() {
                     'Настройки сохранены'
                   )
                 }
-                className="px-6 py-2.5 rounded-lg bg-brand hover:bg-brandHover text-white text-sm font-semibold transition-colors"
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#6c78e0] to-brand hover:from-[#7c87ea] hover:to-[#6571db] disabled:opacity-50 text-white text-sm font-semibold shadow-glowBrand transition-all"
               >
                 Сохранить настройки
               </button>
@@ -1295,24 +1318,24 @@ export default function App() {
           {/* Toast */}
           {toast && (
             <div
-              className={`fixed bottom-11 right-5 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl flex items-center gap-2 ${
+              className={`fixed bottom-12 right-5 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-md flex items-center gap-2 ${
                 toast.kind === 'ok'
-                  ? 'bg-elevated border-ok/50 text-ok'
-                  : 'bg-elevated border-danger/50 text-danger'
+                  ? 'bg-[#101614]/95 border-ok/45 text-okGlow'
+                  : 'bg-[#191113]/95 border-danger/45 text-danger'
               }`}
             >
-              {toast.kind === 'err' && <AlertTriangle className="w-3.5 h-3.5" />}
+              {toast.kind === 'err' && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
               {toast.text}
             </div>
           )}
         </main>
 
-        {/* Real-time Room Chat Drawer (Discord-style) */}
+        {/* Real-time Room Chat Drawer */}
         {showChat && (
-          <aside className="w-80 bg-panel border-l border-black/40 flex flex-col shrink-0">
-            <div className="h-11 px-3.5 border-b border-black/30 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <MessageSquare className="w-4 h-4 text-brand" />
+          <aside className="w-80 bg-rail/95 backdrop-blur-md border-l border-white/[0.06] flex flex-col shrink-0">
+            <div className="h-11 px-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 text-xs font-semibold tracking-tight">
+                <MessageSquare className="w-4 h-4 text-[#828fff]" />
                 <span>Чат комнаты</span>
               </div>
               <div className="flex items-center gap-1">
@@ -1320,7 +1343,7 @@ export default function App() {
                   <button
                     onClick={() => AppAPI.clearChat()}
                     title="Очистить чат"
-                    className="w-7 h-7 flex items-center justify-center rounded text-textMuted hover:bg-white/10 hover:text-danger transition-colors"
+                    className="w-7 h-7 flex items-center justify-center rounded-md text-textMuted hover:bg-white/[0.07] hover:text-danger transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -1328,7 +1351,7 @@ export default function App() {
                 <button
                   onClick={() => setShowChat(false)}
                   title="Скрыть чат"
-                  className="w-7 h-7 flex items-center justify-center rounded text-textMuted hover:bg-white/10 hover:text-textMain transition-colors"
+                  className="w-7 h-7 flex items-center justify-center rounded-md text-textMuted hover:bg-white/[0.07] hover:text-textMain transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1337,11 +1360,11 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
               {chatMsgs.length === 0 ? (
-                <div className="text-center text-xs text-textMuted py-8 px-2 space-y-1.5">
-                  <MessageSquare className="w-6 h-6 mx-auto opacity-40" />
-                  <div>Чат пока пуст</div>
-                  <div className="text-[11px] opacity-75">
-                    Пиши здесь на русском в реальном времени — работает поверх туннеля с пингом ~7 мс (и с ИИ без скриншотов!)
+                <div className="text-center text-xs text-textMuted py-10 px-3 space-y-2">
+                  <MessageSquare className="w-6 h-6 mx-auto opacity-35" />
+                  <div className="font-medium text-textSub">Чат пока пуст</div>
+                  <div className="text-[11px] opacity-75 leading-relaxed">
+                    Пиши прямо сюда на русском — работает поверх туннеля с пингом ~7 мс (и с ИИ без скриншотов!)
                   </div>
                 </div>
               ) : (
@@ -1356,20 +1379,22 @@ export default function App() {
                       key={m.id}
                       className={`rounded-xl px-3 py-2 text-xs border ${
                         m.is_ai
-                          ? 'bg-brand/15 border-brand/40 text-textMain'
+                          ? 'bg-gradient-to-br from-brand/20 to-[#11131d] border-brand/40 text-textMain'
                           : isMine
-                            ? 'bg-elevated border-borderSubtle text-textMain ml-4'
-                            : 'bg-rail border-borderSubtle text-textMain mr-4'
+                            ? 'bg-elevated border-white/[0.08] text-textMain ml-4'
+                            : 'bg-panel border-white/[0.06] text-textMain mr-4'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="font-semibold text-[11px] flex items-center gap-1 truncate">
-                          {m.is_ai && <Bot className="w-3.5 h-3.5 text-brand shrink-0" />}
-                          <span className={m.is_ai ? 'text-brand' : isMine ? 'text-ok' : 'text-textSub'}>
+                          {m.is_ai && <Bot className="w-3.5 h-3.5 text-[#828fff] shrink-0" />}
+                          <span className={m.is_ai ? 'text-[#9aa5ff]' : isMine ? 'text-okGlow' : 'text-textSub'}>
                             {m.sender_name || 'Гость'}
                           </span>
                         </span>
-                        <span className="text-[10px] text-textMuted font-mono shrink-0">{timeStr}</span>
+                        <span className="text-[10px] text-textMuted font-mono tabular-nums shrink-0">
+                          {timeStr}
+                        </span>
                       </div>
                       <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>
                     </div>
@@ -1389,18 +1414,18 @@ export default function App() {
                   notify('err', err instanceof Error ? err.message : String(err))
                 );
               }}
-              className="p-2.5 border-t border-black/30 flex gap-2 shrink-0"
+              className="p-2.5 border-t border-white/[0.06] flex gap-2 shrink-0"
             >
               <input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Написать в чат…"
-                className="flex-1 bg-rail border border-borderSubtle focus:border-brand outline-none rounded-lg px-3 py-2 text-xs text-textMain placeholder:text-textMuted/50"
+                className="flex-1 input-field rounded-lg px-3 py-2 text-xs text-textMain placeholder:text-textMuted/50"
               />
               <button
                 type="submit"
                 disabled={!chatInput.trim()}
-                className="px-3 py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-40 text-white transition-colors"
+                className="px-3 py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-35 text-white transition-colors"
                 title="Отправить (Enter)"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -1412,13 +1437,13 @@ export default function App() {
 
       {/* Collapsible Log Drawer */}
       {showLogs && (
-        <div className="h-36 bg-rail border-t border-black/40 overflow-y-auto px-3 py-2 font-mono text-[11px] space-y-1 shrink-0">
+        <div className="h-36 bg-rail border-t border-white/[0.06] overflow-y-auto px-3.5 py-2 font-mono text-[11px] space-y-1 shrink-0">
           {logs.length === 0 ? (
             <div className="text-textMuted">Логи появятся при подключении или запуске хоста…</div>
           ) : (
             logs.map((l, i) => (
               <div key={i} className="flex gap-2">
-                <span className="text-textMuted shrink-0">[{l.ts}]</span>
+                <span className="text-textMuted shrink-0 tabular-nums">[{l.ts}]</span>
                 <span
                   className={
                     l.level === 'error'
@@ -1437,15 +1462,15 @@ export default function App() {
       )}
 
       {/* Bottom Live Status Bar */}
-      <footer className="h-8 bg-rail border-t border-black/30 px-3 flex items-center justify-between text-[11px] font-mono shrink-0">
-        <div className="flex items-center gap-4">
+      <footer className="h-8 bg-rail border-t border-white/[0.06] px-3.5 flex items-center justify-between text-[11px] font-mono shrink-0">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
             {snap.server.connected ? (
-              <Wifi className="w-3.5 h-3.5 text-ok" />
+              <Wifi className="w-3.5 h-3.5 text-okGlow" />
             ) : (
               <WifiOff className="w-3.5 h-3.5 text-danger" />
             )}
-            <span className={snap.server.connected ? 'text-textSub' : 'text-danger'}>
+            <span className={snap.server.connected ? 'text-textSub tabular-nums' : 'text-danger'}>
               {snap.local_server?.running
                 ? `${snap.local_server.is_radmin ? 'Radmin' : 'Лок. сервер'} ${snap.local_server.public_ip}`
                 : snap.server.connected
@@ -1454,16 +1479,21 @@ export default function App() {
             </span>
           </div>
 
+          <span className="text-white/15">•</span>
+
           <div className="flex items-center gap-1.5">
-            <Server className={`w-3.5 h-3.5 ${snap.hosting ? 'text-ok' : 'text-textMuted'}`} />
-            <span className="text-textMuted">
+            <Server className={`w-3.5 h-3.5 ${snap.hosting ? 'text-okGlow' : 'text-textMuted'}`} />
+            <span className={snap.hosting ? 'text-textSub' : 'text-textMuted'}>
               {snap.hosting ? `Хост: ${snap.host_engine}` : 'Хост выкл.'}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className={`px-2 py-0.5 rounded border text-[10px] ${routeBadge.bg} ${routeBadge.color}`}>
+        <div className="flex items-center gap-2.5 tabular-nums">
+          <span
+            className={`px-2 py-0.5 rounded-full border text-[10px] flex items-center gap-1.5 ${routeBadge.bg} ${routeBadge.color}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${routeBadge.dot}`} />
             {routeBadge.label}
           </span>
           {activeRoute !== 'offline' && (
@@ -1473,6 +1503,59 @@ export default function App() {
           )}
         </div>
       </footer>
+    </div>
+  );
+}
+
+function ToggleSwitch({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-all disabled:opacity-40 ${
+        checked
+          ? 'bg-brand border-brand/80 shadow-glowBrand'
+          : 'bg-[#090a0d] border-white/15 hover:border-white/25'
+      }`}
+    >
+      <span
+        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-[18px]' : 'translate-x-[3px] bg-textMuted'
+        }`}
+      />
+    </button>
+  );
+}
+
+function ToggleRow({
+  title,
+  desc,
+  checked,
+  onChange,
+}: {
+  title: string;
+  desc: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-textMain">{title}</div>
+        <div className="text-[11px] text-textMuted leading-snug">{desc}</div>
+      </div>
+      <ToggleSwitch checked={checked} onChange={onChange} />
     </div>
   );
 }
@@ -1495,19 +1578,23 @@ function RuntimeRow({
   onAction: () => void;
 }) {
   return (
-    <div className="bg-panel border border-borderSubtle rounded-xl p-4 flex items-center justify-between gap-4">
+    <div className="surface-card rounded-2xl p-4 flex items-center justify-between gap-4 hover:border-white/15 transition-colors">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`} />
-          <span className="text-sm font-semibold">{title}</span>
+          <span
+            className={`w-2 h-2 rounded-full ${ok ? 'bg-okGlow shadow-glowOk' : 'bg-warn'}`}
+          />
+          <span className="text-sm font-semibold tracking-tight">{title}</span>
         </div>
         <div className="text-xs text-textMuted mt-0.5">{desc}</div>
-        {path && <div className="text-[10px] font-mono text-textMuted/70 truncate mt-1">{path}</div>}
+        {path && (
+          <div className="text-[10px] font-mono text-textMuted/65 truncate mt-1">{path}</div>
+        )}
       </div>
       <button
         disabled={busy}
         onClick={onAction}
-        className="shrink-0 px-4 py-2 rounded-lg bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+        className="shrink-0 px-4 py-2 rounded-xl bg-brand hover:bg-brandHover disabled:opacity-50 text-white text-xs font-semibold shadow-glowBrand transition-all"
       >
         {busy ? 'Загрузка…' : actionLabel}
       </button>
@@ -1517,17 +1604,21 @@ function RuntimeRow({
 
 function DriverPill({ name, installed, hint }: { name: string; installed: boolean; hint: string }) {
   return (
-    <div className="bg-elevated border border-borderSubtle rounded-xl p-3 flex items-center justify-between">
+    <div className="surface-card rounded-xl p-3.5 flex items-center justify-between">
       <div>
         <div className="text-xs font-semibold flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${installed ? 'bg-ok' : 'bg-textMuted'}`} />
+          <span
+            className={`w-2 h-2 rounded-full ${installed ? 'bg-okGlow' : 'bg-borderStrong'}`}
+          />
           {name}
         </div>
         <div className="text-[10px] text-textMuted mt-0.5">{hint}</div>
       </div>
       <span
-        className={`text-[10px] px-2 py-0.5 rounded font-mono ${
-          installed ? 'bg-ok/15 text-ok' : 'bg-white/5 text-textMuted'
+        className={`text-[10px] px-2 py-0.5 rounded-md font-mono border ${
+          installed
+            ? 'bg-ok/15 border-ok/35 text-okGlow'
+            : 'bg-white/[0.03] border-white/[0.08] text-textMuted'
         }`}
       >
         {installed ? 'OK' : 'Нет'}
@@ -1557,15 +1648,18 @@ function GuestLiveRow({
   ];
 
   return (
-    <div className="bg-panel border border-borderSubtle rounded-lg p-3 flex flex-wrap items-center justify-between gap-2.5">
+    <div className="bg-[#0d0e12] border border-white/[0.07] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
       <div className="min-w-0">
         <div className="text-sm font-semibold flex items-center gap-2">
           <span className="truncate">{guest.client_name}</span>
-          <span className={`text-[10px] px-2 py-0.5 rounded-full border ${rm.bg} ${rm.color}`}>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1 ${rm.bg} ${rm.color}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${rm.dot}`} />
             {rm.label}
           </span>
         </div>
-        <div className="text-[11px] text-textMuted font-mono mt-0.5">
+        <div className="text-[11px] text-textMuted font-mono tabular-nums mt-0.5">
           RTT {guest.rtt_ms.toFixed(1)} мс • ↑{guest.tx_mbps.toFixed(1)} Mbps •{' '}
           {guest.paired ? 'спарен' : 'синхронизация…'}
         </div>
@@ -1585,10 +1679,10 @@ function GuestLiveRow({
                   ? `${active ? 'Забрать' : 'Выдать'} доступ: ${it.label}`
                   : 'Живое изменение прав доступно только на Apollo'
               }
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all disabled:opacity-40 ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all disabled:opacity-35 ${
                 active
-                  ? 'bg-brand text-white border-brand shadow-sm shadow-brand/30'
-                  : 'bg-elevated border-borderSubtle text-textMuted hover:border-brand/50 hover:text-textMain'
+                  ? 'bg-brand text-white border-brand/80 shadow-glowBrand'
+                  : 'bg-panel border-white/[0.08] text-textMuted hover:border-brand/45 hover:text-textMain'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -1599,7 +1693,7 @@ function GuestLiveRow({
 
         <button
           onClick={onKick}
-          className="ml-1 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-danger/15 border border-danger/40 text-danger hover:bg-danger hover:text-white text-[11px] font-semibold transition-colors"
+          className="ml-1 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-danger/15 border border-danger/35 text-danger hover:bg-danger hover:text-white text-[11px] font-semibold transition-all"
         >
           <UserX className="w-3.5 h-3.5" />
           Кикнуть
@@ -1611,7 +1705,7 @@ function GuestLiveRow({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="block space-y-1">
+    <label className="block space-y-1.5">
       <span className="text-[11px] font-medium text-textMuted">{label}</span>
       {children}
     </label>
