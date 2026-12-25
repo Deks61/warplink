@@ -542,8 +542,8 @@ export default function App() {
             onToggleHosting={handleToggleHosting}
           />
 
-          <main className="flex-1 min-w-0 overflow-y-auto px-6 py-5">
-            <div className="max-w-5xl mx-auto space-y-4">
+          <main className="flex-1 min-w-0 overflow-y-auto px-5 py-5">
+            <div className="max-w-6xl mx-auto space-y-4">
               {/* Active client session banner */}
               <AnimatePresence>
                 {snap?.client.active && (
@@ -683,6 +683,7 @@ export default function App() {
                     {tab === 'coop' && (
                       <CoopView
                         snap={snap}
+                        friends={friends}
                         busy={busy}
                         joinInput={joinInput}
                         setJoinInput={setJoinInput}
@@ -722,6 +723,14 @@ export default function App() {
                           void runAction(`perm-${sid}`, () => AppAPI.updateGuestPermissions(sid, perms))
                         }
                         onKickGuest={(sid) => void runAction(`kick-${sid}`, () => AppAPI.kickGuest(sid))}
+                        onInviteFriend={(id) =>
+                          void runAction(`inv-${id}`, () => AppAPI.inviteFriend(id), 'Инвайт отправлен')
+                        }
+                        onKnockFriend={(id) =>
+                          void runAction(`kn-${id}`, () => AppAPI.knockFriend(id), 'Постучался к другу')
+                        }
+                        onOpenFriendsTab={() => setTab('friends')}
+                        onOpenDoctorTab={() => setTab('doctor')}
                       />
                     )}
 

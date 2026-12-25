@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.7.2".
-var AppVersion = "v0.7.2"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.8.0".
+var AppVersion = "v0.8.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.8.0",
+		Title:       "Bento Dashboard & Liquid Glass",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.8.0",
+		Notes: "- Асимметричный Bento-дашборд 60/40 на главном экране «Кооп» (слева комната и вход по коду, справа живой виджет друзей и здоровье системы)\n" +
+			"- Сдержанный Liquid Glass: многослойный blur, тонкий радужный specular-блик по верхней грани при наведении, световой след за курсором\n" +
+			"- Плавающий стеклянный Dock слева с отступами от краёв окна\n" +
+			"- Увеличен стартовый размер окна до 1140×720 и добавлено каскадное появление карточек",
+	},
 	{
 		Version:     "v0.7.2",
 		Title:       "Фирменный логотип WarpLink и анимация запуска (2.5с)",

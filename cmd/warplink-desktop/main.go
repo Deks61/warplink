@@ -61,10 +61,10 @@ func main() {
 
 	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "WarpLink",
-		Width:            1040,
-		Height:           680,
+		Width:            1140,
+		Height:           720,
 		MinWidth:         880,
-		MinHeight:        580,
+		MinHeight:        600,
 		Frameless:        true,
 		BackgroundColour: application.NewRGB(7, 8, 10),
 		URL:              "/",
