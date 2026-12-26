@@ -27,6 +27,7 @@ export interface EchoCancelStatus {
   real_device_name?: string;
   virtual_device_name?: string;
   pinned_apps?: string[];
+  leak_apps?: string[];
   error?: string;
 }
 

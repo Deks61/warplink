@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -76,6 +77,7 @@ type EchoCanceller struct {
 	realDev    renderDevice
 	virtDev    renderDevice
 	pinnedPIDs map[uint32]string
+	leakApps   []string
 	lastErr    string
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
@@ -172,6 +174,7 @@ func (e *EchoCanceller) Status(enabled bool) EchoCancelStatus {
 			apps = append(apps, label)
 		}
 	}
+	leaks := append([]string(nil), e.leakApps...)
 	e.mu.Unlock()
 
 	if active {
@@ -182,6 +185,7 @@ func (e *EchoCanceller) Status(enabled bool) EchoCancelStatus {
 			RealDeviceName:    realName,
 			VirtualDeviceName: virtName,
 			PinnedApps:        apps,
+			LeakApps:          leaks,
 			Error:             lastErr,
 		}
 	}
@@ -314,6 +318,7 @@ func (e *EchoCanceller) Stop() {
 		pinnedCopy = append(pinnedCopy, pid)
 	}
 	e.pinnedPIDs = make(map[uint32]string)
+	e.leakApps = nil
 	e.mu.Unlock()
 
 	if cancel != nil {
@@ -342,7 +347,7 @@ func (e *EchoCanceller) Stop() {
 }
 
 func (e *EchoCanceller) pinMonitorLoop(ctx context.Context, realDeviceID string) {
-	t := time.NewTicker(5 * time.Second)
+	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for {
 		select {
@@ -354,6 +359,7 @@ func (e *EchoCanceller) pinMonitorLoop(ctx context.Context, realDeviceID string)
 				e.mu.Unlock()
 				return
 			}
+			virtID := e.virtDev.ID
 			snapshot := make(map[uint32]string, len(e.pinnedPIDs))
 			for k, v := range e.pinnedPIDs {
 				snapshot[k] = v
@@ -362,16 +368,98 @@ func (e *EchoCanceller) pinMonitorLoop(ctx context.Context, realDeviceID string)
 
 			before := len(snapshot)
 			_ = pinTargetProcesses(realDeviceID, snapshot)
+			leaks := detectTargetAppsOnDevice(virtID)
+			e.mu.Lock()
+			e.leakApps = leaks
 			if len(snapshot) != before {
-				e.mu.Lock()
 				for k, v := range snapshot {
 					e.pinnedPIDs[k] = v
 				}
 				saveRestoreState(e.restorePath(), e.realDev, e.pinnedPIDs)
-				e.mu.Unlock()
 			}
+			e.mu.Unlock()
 		}
 	}
+}
+
+// detectTargetAppsOnDevice inspects active WASAPI render sessions on virtDeviceID
+// to catch voice apps (e.g. Discord with experimental WebRTC ADM2) that bypassed
+// Windows per-app AudioPolicyConfig and opened the virtual sink directly by GUID.
+func detectTargetAppsOnDevice(virtDeviceID string) []string {
+	if virtDeviceID == "" {
+		return nil
+	}
+	targets, err := findTargetPIDs()
+	if err != nil || len(targets) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	_ = withCOM(func() error {
+		var mmde *wca.IMMDeviceEnumerator
+		if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &mmde); err != nil {
+			return err
+		}
+		defer mmde.Release()
+
+		dev, err := getDeviceByID(mmde, virtDeviceID)
+		if err != nil {
+			return err
+		}
+		defer dev.Release()
+
+		var asm *wca.IAudioSessionManager2
+		if err := dev.Activate(wca.IID_IAudioSessionManager2, wca.CLSCTX_ALL, nil, &asm); err != nil {
+			return err
+		}
+		defer asm.Release()
+
+		var sessEnum *wca.IAudioSessionEnumerator
+		if err := asm.GetSessionEnumerator(&sessEnum); err != nil {
+			return err
+		}
+		defer sessEnum.Release()
+
+		var count int
+		if err := sessEnum.GetCount(&count); err != nil {
+			return err
+		}
+
+		for i := 0; i < count; i++ {
+			var ctrl *wca.IAudioSessionControl
+			if err := sessEnum.GetSession(i, &ctrl); err != nil || ctrl == nil {
+				continue
+			}
+			var state uint32
+			_ = ctrl.GetState(&state)
+			if state != wca.AudioSessionStateActive {
+				ctrl.Release()
+				continue
+			}
+			disp, qerr := ctrl.QueryInterface(wca.IID_IAudioSessionControl2)
+			if qerr != nil || disp == nil {
+				ctrl.Release()
+				continue
+			}
+			ctrl2 := (*wca.IAudioSessionControl2)(unsafe.Pointer(disp))
+			var spid uint32
+			_ = ctrl2.GetProcessId(&spid)
+			if label, ok := targets[spid]; ok {
+				seen[label] = true
+			}
+			ctrl2.Release()
+			ctrl.Release()
+		}
+		return nil
+	})
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for label := range seen {
+		out = append(out, label)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func saveRestoreState(path string, realDev renderDevice, pinned map[uint32]string) {

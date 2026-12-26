@@ -10,5 +10,6 @@ type EchoCancelStatus struct {
 	RealDeviceName    string   `json:"real_device_name,omitempty"`
 	VirtualDeviceName string   `json:"virtual_device_name,omitempty"`
 	PinnedApps        []string `json:"pinned_apps,omitempty"`
+	LeakApps          []string `json:"leak_apps,omitempty"`
 	Error             string   `json:"error,omitempty"`
 }

@@ -215,6 +215,7 @@ type WarpLinkService struct {
 	hostEngine     string
 	hostActivePort int
 	hostErr        string
+	lastLeakKey    string
 
 	roomActive    bool
 	roomCode      string
@@ -2321,7 +2322,11 @@ func (s *WarpLinkService) statsLoop() {
 			now := time.Now()
 			changed := false
 			var logMsgs []string
+			var warnMsgs []string
 			s.mu.Lock()
+			isHosting := s.hosting
+			echoEnabled := s.cfg.EchoCancelDiscord
+			prevLeak := s.lastLeakKey
 			for _, hs := range s.hostSessions {
 				if hs.node == nil {
 					continue
@@ -2358,8 +2363,33 @@ func (s *WarpLinkService) statsLoop() {
 				}
 			}
 			s.mu.Unlock()
+			if isHosting && echoEnabled {
+				ec := s.echoCancel.Status(true)
+				leakKey := strings.Join(ec.LeakApps, ",")
+				if leakKey != prevLeak {
+					s.mu.Lock()
+					s.lastLeakKey = leakKey
+					s.mu.Unlock()
+					changed = true
+					if len(ec.LeakApps) > 0 {
+						realName := ec.RealDeviceName
+						if realName == "" {
+							realName = "Динамики/наушники"
+						}
+						warnMsgs = append(warnMsgs, fmt.Sprintf("%s обошёл системный pin и играет в %s — выбери в %s → Голос и видео → Вывод: %s (вместо Default)", strings.Join(ec.LeakApps, ", "), ec.VirtualDeviceName, ec.LeakApps[0], realName))
+					}
+				}
+			} else if prevLeak != "" {
+				s.mu.Lock()
+				s.lastLeakKey = ""
+				s.mu.Unlock()
+				changed = true
+			}
 			for _, m := range logMsgs {
 				s.log("info", m)
+			}
+			for _, m := range warnMsgs {
+				s.log("warn", m)
 			}
 			if changed {
 				s.emitSnapshot()

@@ -248,7 +248,9 @@ export function CoopView({
         <ComputerCard
           title={snap.settings.device_name}
           subtitle={
-            snap.room.active
+            snap.echo_cancel.active && snap.echo_cancel.leak_apps && snap.echo_cancel.leak_apps.length > 0
+              ? `⚠ ${snap.echo_cancel.leak_apps.join(', ')} просочился в стрим — выбери вывод «${snap.echo_cancel.real_device_name || 'Динамики'}»`
+              : snap.room.active
               ? 'Комната открыта · Скинь ссылку другу'
               : snap.echo_cancel.enabled
               ? 'Discord не попадёт в стрим'
