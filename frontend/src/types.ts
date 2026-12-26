@@ -39,6 +39,7 @@ export interface GuestInfo {
   can_edit_perms: boolean;
   route_mode: RouteMode;
   rtt_ms: number;
+  via_radmin?: boolean;
   tx_mbps: number;
   rx_mbps: number;
   paired: boolean;
@@ -72,6 +73,7 @@ export interface ClientSessionState {
   local_proxy_ip: string;
   route_mode: RouteMode;
   rtt_ms: number;
+  via_radmin?: boolean;
   tx_mbps: number;
   rx_mbps: number;
   error?: string;

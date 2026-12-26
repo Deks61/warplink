@@ -36,6 +36,7 @@ type GuestInfo struct {
 	CanEditPerms bool                      `json:"can_edit_perms"`
 	RouteMode    tunnel.RouteMode          `json:"route_mode"`
 	RTTMs        float64                   `json:"rtt_ms"`
+	ViaRadmin    bool                      `json:"via_radmin,omitempty"`
 	TxMbps       float64                   `json:"tx_mbps"`
 	RxMbps       float64                   `json:"rx_mbps"`
 	Paired       bool                      `json:"paired"`
@@ -69,6 +70,7 @@ type ClientSessionState struct {
 	LocalProxyIP string           `json:"local_proxy_ip"`
 	RouteMode    tunnel.RouteMode `json:"route_mode"`
 	RTTMs        float64          `json:"rtt_ms"`
+	ViaRadmin    bool             `json:"via_radmin,omitempty"`
 	TxMbps       float64          `json:"tx_mbps"`
 	RxMbps       float64          `json:"rx_mbps"`
 	Error        string           `json:"error,omitempty"`
@@ -152,6 +154,7 @@ type hostSession struct {
 	lastSample      time.Time
 	txMbps          float64
 	rxMbps          float64
+	loggedDirectWAN bool
 }
 
 type clientSession struct {
@@ -178,6 +181,7 @@ type clientSession struct {
 	txMbps       float64
 	rxMbps       float64
 	localIP      string
+	loggedDirect bool
 }
 
 type EventEmitter func(name string, data any)
@@ -450,6 +454,7 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 			CanEditPerms: canEdit,
 			RouteMode:    bs.RouteMode,
 			RTTMs:        bs.RTTMs,
+			ViaRadmin:    bs.ViaRadmin,
 			TxMbps:       hs.txMbps,
 			RxMbps:       hs.rxMbps,
 			Paired:       hs.paired,
@@ -475,6 +480,7 @@ func (s *WarpLinkService) GetSnapshot() AppSnapshot {
 			LocalProxyIP: s.cliSess.localIP,
 			RouteMode:    bs.RouteMode,
 			RTTMs:        bs.RTTMs,
+			ViaRadmin:    bs.ViaRadmin,
 			TxMbps:       s.cliSess.txMbps,
 			RxMbps:       s.cliSess.rxMbps,
 			Error:        s.cliSess.errMsg,
@@ -2310,12 +2316,17 @@ func (s *WarpLinkService) statsLoop() {
 		case <-t.C:
 			now := time.Now()
 			changed := false
+			var logMsgs []string
 			s.mu.Lock()
 			for _, hs := range s.hostSessions {
 				if hs.node == nil {
 					continue
 				}
 				bs := hs.node.Stats()
+				if bs.RouteMode == tunnel.RouteP2PDirect && !bs.ViaRadmin && !hs.loggedDirectWAN {
+					hs.loggedDirectWAN = true
+					logMsgs = append(logMsgs, fmt.Sprintf("Прямой WAN UDP пробит для %s (%.0f мс) — стрим идёт в обход Radmin!", hs.clientName, bs.RTTMs))
+				}
 				dt := now.Sub(hs.lastSample).Seconds()
 				if dt > 0.2 {
 					hs.txMbps = float64(bs.TxBytes-hs.lastTx) * 8 / (dt * 1_000_000)
@@ -2328,6 +2339,10 @@ func (s *WarpLinkService) statsLoop() {
 			}
 			if s.cliSess != nil && s.cliSess.node != nil {
 				bs := s.cliSess.node.Stats()
+				if bs.RouteMode == tunnel.RouteP2PDirect && !bs.ViaRadmin && !s.cliSess.loggedDirect {
+					s.cliSess.loggedDirect = true
+					logMsgs = append(logMsgs, fmt.Sprintf("Прямой WAN UDP пробит (%.0f мс) — стрим идёт в обход Radmin!", bs.RTTMs))
+				}
 				dt := now.Sub(s.cliSess.lastSample).Seconds()
 				if dt > 0.2 {
 					s.cliSess.txMbps = float64(bs.TxBytes-s.cliSess.lastTx) * 8 / (dt * 1_000_000)
@@ -2339,6 +2354,9 @@ func (s *WarpLinkService) statsLoop() {
 				}
 			}
 			s.mu.Unlock()
+			for _, m := range logMsgs {
+				s.log("info", m)
+			}
 			if changed {
 				s.emitSnapshot()
 			}

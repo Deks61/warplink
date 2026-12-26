@@ -139,8 +139,15 @@ export function CoopView({
                   className={`text-[12px] font-medium px-2.5 py-0.5 rounded-full ${
                     snap.client.stage === 'error'
                       ? 'bg-[#E5484D]/20 text-[#FF8A8E]'
+                      : snap.client.stage === 'streaming' && snap.client.via_radmin && snap.client.rtt_ms > 60
+                      ? 'bg-[#E5A93B]/20 text-[#F5C563]'
                       : 'bg-[#3BA55D]/20 text-[#46C46E]'
                   }`}
+                  title={
+                    snap.client.stage === 'streaming' && snap.client.via_radmin && snap.client.rtt_ms > 60
+                      ? 'Radmin идёт через релей — перезапусти Radmin VPN или обновите WarpLink у обоих до v0.12.0'
+                      : undefined
+                  }
                 >
                   {snap.client.stage === 'error'
                     ? 'Ошибка'
@@ -150,7 +157,13 @@ export function CoopView({
                     ? 'Подключение...'
                     : snap.client.stage === 'pairing'
                     ? 'Спаривание...'
-                    : `В стриме${snap.client.rtt_ms > 0 ? ` · ${Math.round(snap.client.rtt_ms)} мс` : ''}`}
+                    : `В стриме · ${
+                        snap.client.route_mode === 'p2p_direct'
+                          ? snap.client.via_radmin
+                            ? 'Radmin'
+                            : 'Direct UDP'
+                          : 'Relay'
+                      }${snap.client.rtt_ms > 0 ? ` · ${Math.round(snap.client.rtt_ms)} мс` : ''}`}
                 </span>
               </div>
               <div className="text-[13px] text-[#9AA6BE] mt-0.5 truncate">

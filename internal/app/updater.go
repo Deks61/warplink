@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.2".
-var AppVersion = "v0.11.2"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.0".
+var AppVersion = "v0.12.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,15 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.12.0",
+		Title:       "Прямой WAN UDP в обход Radmin TcpRelay",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.12.0",
+		Notes: "- Встроенный RFC 5389 STUN (Cloudflare / sipgate / Nextcloud / Google) прямо на сокете AmneziaWG — пробивает прямой WAN UDP между роутерами в обход медленного Radmin TcpRelay (153 мс → ~7–15 мс)\n" +
+			"- Smart RTT Promotion: автоматическое переключение на прямой WAN/LAN маршрут прямо во время стрима, если Radmin оказался медленнее\n" +
+			"- Честный бейдж маршрута в окне стрима: Direct UDP vs Radmin",
+	},
 	{
 		Version:     "v0.11.2",
 		Title:       "Кнопка проверки обновлений в шапке",

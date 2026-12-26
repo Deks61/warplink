@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -265,4 +266,72 @@ func TestTunnelE2E_UDPRelayFallback(t *testing.T) {
 
 func TestTunnelE2E_WSSRelayFallback(t *testing.T) {
 	runTunnelScenario(t, "WSSRelayFallback", true, true, RouteWSSRelay)
+}
+
+func TestSTUNBindingCodec(t *testing.T) {
+	var txID [12]byte
+	for i := range txID {
+		txID[i] = byte(i + 1)
+	}
+	req := BuildSTUNBindingRequest(txID)
+	if binary.BigEndian.Uint16(req[0:2]) != stunBindingRequest || binary.BigEndian.Uint32(req[4:8]) != stunMagicCookie {
+		t.Fatalf("unexpected STUN request header: %x", req[:])
+	}
+
+	// Craft RFC 5389 Binding Response with XOR-MAPPED-ADDRESS for 95.32.27.42:2803
+	var resp [32]byte
+	binary.BigEndian.PutUint16(resp[0:2], stunBindingResponse)
+	binary.BigEndian.PutUint16(resp[2:4], 12)
+	binary.BigEndian.PutUint32(resp[4:8], stunMagicCookie)
+	copy(resp[8:20], txID[:])
+	binary.BigEndian.PutUint16(resp[20:22], stunAttrXorMapped)
+	binary.BigEndian.PutUint16(resp[22:24], 8)
+	resp[25] = 0x01 // IPv4
+	binary.BigEndian.PutUint16(resp[26:28], uint16(2803)^uint16(stunMagicCookie>>16))
+	ipInt := uint32(95)<<24 | uint32(32)<<16 | uint32(27)<<8 | uint32(42)
+	binary.BigEndian.PutUint32(resp[28:32], ipInt^stunMagicCookie)
+
+	gotTx, gotAddr, ok := ParseSTUNBindingResponse(resp[:])
+	if !ok || gotTx != txID || gotAddr != "95.32.27.42:2803" {
+		t.Fatalf("XOR-MAPPED-ADDRESS parse mismatch: ok=%v tx=%x addr=%q", ok, gotTx, gotAddr)
+	}
+
+	// Fallback to MAPPED-ADDRESS (0x0001)
+	binary.BigEndian.PutUint16(resp[20:22], stunAttrMappedAddr)
+	binary.BigEndian.PutUint16(resp[26:28], 4567)
+	resp[28], resp[29], resp[30], resp[31] = 203, 0, 113, 7
+	_, gotAddr2, ok2 := ParseSTUNBindingResponse(resp[:])
+	if !ok2 || gotAddr2 != "203.0.113.7:4567" {
+		t.Fatalf("MAPPED-ADDRESS parse mismatch: ok=%v addr=%q", ok2, gotAddr2)
+	}
+}
+
+func TestMagicBindPromotesDirectWANOverSlowRadmin(t *testing.T) {
+	mb, err := NewMagicBind(MagicBindConfig{SessionID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	radminAddr := &net.UDPAddr{IP: net.IPv4(26, 39, 96, 24), Port: 55555}
+	directAddr := &net.UDPAddr{IP: net.IPv4(95, 32, 27, 42), Port: 2803}
+
+	// Initially connected via Radmin at 153ms.
+	mb.promoteP2PWithRTT(radminAddr, 153*time.Millisecond, true)
+	st := mb.Stats()
+	if st.RouteMode != RouteP2PDirect || !st.ViaRadmin || st.PeerAddr != "26.39.96.24:55555" {
+		t.Fatalf("expected initial Radmin route, got %+v", st)
+	}
+
+	// Direct WAN responds at 12ms -> must promote seamlessly away from Radmin!
+	mb.promoteP2PWithRTT(directAddr, 12*time.Millisecond, true)
+	st2 := mb.Stats()
+	if st2.RouteMode != RouteP2PDirect || st2.ViaRadmin || st2.PeerAddr != "95.32.27.42:2803" {
+		t.Fatalf("expected promoted direct WAN route, got %+v", st2)
+	}
+
+	// Subsequent slow Radmin packet (even with RTT) must NOT downgrade back!
+	mb.promoteP2PWithRTT(radminAddr, 140*time.Millisecond, true)
+	st3 := mb.Stats()
+	if st3.ViaRadmin || st3.PeerAddr != "95.32.27.42:2803" {
+		t.Fatalf("must not downgrade from fast direct WAN back to slow Radmin, got %+v", st3)
+	}
 }

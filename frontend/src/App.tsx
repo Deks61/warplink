@@ -326,7 +326,7 @@ export default function App() {
     }
   };
 
-  const currentVersion = updateInfo?.current_version || 'v0.11.2';
+  const currentVersion = updateInfo?.current_version || 'v0.12.0';
 
   return (
     <MotionConfig reducedMotion="user">

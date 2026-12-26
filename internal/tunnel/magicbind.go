@@ -52,6 +52,7 @@ type BindStats struct {
 	RTTMs     float64   `json:"rtt_ms"`
 	TxBytes   uint64    `json:"tx_bytes"`
 	RxBytes   uint64    `json:"rx_bytes"`
+	ViaRadmin bool      `json:"via_radmin"`
 }
 
 // magicEndpoint is a stable logical endpoint so WireGuard never drops its session
@@ -80,14 +81,19 @@ type MagicBind struct {
 	relayRegAcked  bool
 	candidates     []*net.UDPAddr
 	activeP2P      *net.UDPAddr
+	activeP2PRTT   time.Duration
+	openedAt       time.Time
 	lastP2PRecv    time.Time
 	lastRelayRecv  time.Time
+	lastProbeAllAt time.Time
 	wsConn         *websocket.Conn
 	wsWriteMu      sync.Mutex
 	wsActive       bool
 	wsConnecting   bool
 	stunRespCh     chan string
+	rfcStunRespCh  chan string
 	expectedNonce  [4]byte
+	rfcStunTxID    [12]byte
 	pendingPunches map[string]time.Time // nonce hex -> sent time
 
 	txBytes  atomic.Uint64
@@ -125,6 +131,7 @@ func NewMagicBind(cfg MagicBindConfig) (*MagicBind, error) {
 		relayTok:       tok,
 		relayUDPAddr:   relayUA,
 		stunRespCh:     make(chan string, 4),
+		rfcStunRespCh:  make(chan string, 8),
 		pendingPunches: make(map[string]time.Time),
 		ctx:            ctx,
 		cancel:         cancel,
@@ -141,6 +148,7 @@ func (mb *MagicBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	mb.ctx = ctx
 	mb.cancel = cancel
+	mb.openedAt = time.Now()
 	mb.mu.Unlock()
 
 	var actualPort uint16
@@ -237,14 +245,40 @@ func (mb *MagicBind) LocalCandidates(ctx context.Context) []string {
 		}
 	}
 
-	// Discover reflexive WAN endpoint via mini-STUN on our own server.
-	if relayUA != nil {
-		if refl, err := mb.queryMiniSTUN(ctx, relayUA); err == nil {
-			add(refl)
+	// Discover direct public WAN endpoint (RFC 5389 STUN) and signaling mini-STUN in parallel,
+	// both directly from mb.udpConn so our NAT keeps the exact same port mapping.
+	var (
+		wanAddr  string
+		miniAddr string
+		wg       sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if refl, err := mb.queryPublicSTUN(ctx, DefaultPublicSTUNServers); err == nil {
+			wanAddr = refl
 		}
+	}()
+	if relayUA != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if refl, err := mb.queryMiniSTUN(ctx, relayUA); err == nil {
+				miniAddr = refl
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Priority order: Direct WAN (non-Radmin) -> mini-STUN -> LAN (non-Radmin) -> Radmin 26.x -> loopback.
+	if wanAddr != "" {
+		add(wanAddr)
+	}
+	if miniAddr != "" && !strings.HasPrefix(miniAddr, "26.") {
+		add(miniAddr)
 	}
 
-	// Enumerate local IPv4 addresses (for LAN / local-loopback direct P2P).
+	var lanAddrs, radminAddrs, loopAddrs []string
 	ifaces, _ := net.Interfaces()
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 {
@@ -260,14 +294,76 @@ func (mb *MagicBind) LocalCandidates(ctx context.Context) []string {
 			if ip4 == nil || ip4.IsLinkLocalUnicast() {
 				continue
 			}
+			cand := fmt.Sprintf("%s:%d", ip4.String(), port)
 			if ip4.IsLoopback() {
-				add(fmt.Sprintf("127.0.0.1:%d", port))
-				continue
+				loopAddrs = append(loopAddrs, fmt.Sprintf("127.0.0.1:%d", port))
+			} else if ip4[0] == 26 {
+				radminAddrs = append(radminAddrs, cand)
+			} else {
+				lanAddrs = append(lanAddrs, cand)
 			}
-			add(fmt.Sprintf("%s:%d", ip4.String(), port))
 		}
 	}
+	for _, c := range lanAddrs {
+		add(c)
+	}
+	if miniAddr != "" && strings.HasPrefix(miniAddr, "26.") {
+		add(miniAddr)
+	}
+	for _, c := range radminAddrs {
+		add(c)
+	}
+	for _, c := range loopAddrs {
+		add(c)
+	}
 	return out
+}
+
+func (mb *MagicBind) queryPublicSTUN(ctx context.Context, servers []string) (string, error) {
+	if len(servers) == 0 {
+		return "", errors.New("no stun servers configured")
+	}
+	var txID [12]byte
+	if _, err := rand.Read(txID[:]); err != nil {
+		return "", err
+	}
+	mb.mu.Lock()
+	pc := mb.udpConn
+	mb.rfcStunTxID = txID
+	mb.mu.Unlock()
+	if pc == nil {
+		return "", net.ErrClosed
+	}
+
+	// Drain stale STUN replies.
+	for {
+		select {
+		case <-mb.rfcStunRespCh:
+		default:
+			goto sendSTUN
+		}
+	}
+sendSTUN:
+	req := BuildSTUNBindingRequest(txID)
+	for _, srv := range servers {
+		srv := srv
+		go func() {
+			ua, err := net.ResolveUDPAddr("udp4", srv)
+			if err != nil {
+				return
+			}
+			_, _ = pc.WriteToUDP(req[:], ua)
+		}()
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
+	defer cancel()
+	select {
+	case addr := <-mb.rfcStunRespCh:
+		return addr, nil
+	case <-waitCtx.Done():
+		return "", waitCtx.Err()
+	}
 }
 
 func (mb *MagicBind) queryMiniSTUN(ctx context.Context, serverAddr *net.UDPAddr) (string, error) {
@@ -342,8 +438,10 @@ func (mb *MagicBind) Stats() BindStats {
 	}
 	mb.mu.RLock()
 	peer := ""
+	viaRadmin := false
 	if mode == RouteP2PDirect && mb.activeP2P != nil {
 		peer = mb.activeP2P.String()
+		viaRadmin = IsRadminAddr(mb.activeP2P)
 	} else if mode == RouteUDPRelay && mb.relayUDPAddr != nil {
 		peer = mb.relayUDPAddr.String() + " (relay)"
 	} else if mode == RouteWSSRelay {
@@ -357,6 +455,7 @@ func (mb *MagicBind) Stats() BindStats {
 		RTTMs:     float64(mb.rttMicro.Load()) / 1000.0,
 		TxBytes:   mb.txBytes.Load(),
 		RxBytes:   mb.rxBytes.Load(),
+		ViaRadmin: viaRadmin,
 	}
 }
 
@@ -443,6 +542,22 @@ func (mb *MagicBind) receiveUDP(packets [][]byte, sizes []int, eps []conn.Endpoi
 		}
 		pkt := raw[:n]
 
+		// 0. Public RFC 5389 STUN Binding Response
+		if IsSTUNBindingResponse(pkt) {
+			if txID, addr, ok := ParseSTUNBindingResponse(pkt); ok {
+				mb.mu.RLock()
+				exp := mb.rfcStunTxID
+				mb.mu.RUnlock()
+				if txID == exp {
+					select {
+					case mb.rfcStunRespCh <- addr:
+					default:
+					}
+				}
+			}
+			continue
+		}
+
 		// 1. Mini-STUN response
 		if n >= 12 && string(pkt[:8]) == protocol.UDPMagicSTUNResp {
 			mb.mu.RLock()
@@ -478,18 +593,21 @@ func (mb *MagicBind) receiveUDP(packets [][]byte, sizes []int, eps []conn.Endpoi
 			continue
 		}
 
-		// 4. Direct P2P pong packet -> measure RTT & promote candidate
+		// 4. Direct P2P pong packet -> measure RTT & smartly promote faster/non-Radmin candidate
 		if n == 16 && string(pkt[:8]) == protocol.UDPMagicPong {
 			sid := binary.BigEndian.Uint32(pkt[8:12])
 			if sid == mb.cfg.SessionID && !mb.cfg.DisableP2P && !mb.cfg.PreferRelay {
 				nonceHex := hex.EncodeToString(pkt[12:16])
+				var measuredRTT time.Duration
+				var hasRTT bool
 				mb.mu.Lock()
 				if sentAt, ok := mb.pendingPunches[nonceHex]; ok {
-					mb.rttMicro.Store(time.Since(sentAt).Microseconds())
+					measuredRTT = time.Since(sentAt)
+					hasRTT = true
 					delete(mb.pendingPunches, nonceHex)
 				}
 				mb.mu.Unlock()
-				mb.promoteP2P(remote)
+				mb.promoteP2PWithRTT(remote, measuredRTT, hasRTT)
 			}
 			continue
 		}
@@ -647,14 +765,57 @@ func (mb *MagicBind) writeWSS(data []byte) error {
 }
 
 func (mb *MagicBind) promoteP2P(addr *net.UDPAddr) {
+	mb.promoteP2PWithRTT(addr, 0, false)
+}
+
+func (mb *MagicBind) promoteP2PWithRTT(addr *net.UDPAddr, rtt time.Duration, hasRTT bool) {
 	addrCopy := &net.UDPAddr{
 		IP:   append(net.IP(nil), addr.IP...),
 		Port: addr.Port,
 		Zone: addr.Zone,
 	}
+	now := time.Now()
 	mb.mu.Lock()
-	mb.activeP2P = addrCopy
-	mb.lastP2PRecv = time.Now()
+	cur := mb.activeP2P
+	silent := now.Sub(mb.lastP2PRecv) >= p2pSilentTimeout
+	switch {
+	case cur == nil || silent:
+		mb.activeP2P = addrCopy
+		mb.lastP2PRecv = now
+		if hasRTT {
+			mb.activeP2PRTT = rtt
+			mb.rttMicro.Store(rtt.Microseconds())
+		}
+	case udpAddrEqual(cur, addrCopy):
+		mb.lastP2PRecv = now
+		if hasRTT {
+			mb.activeP2PRTT = rtt
+			mb.rttMicro.Store(rtt.Microseconds())
+		}
+	default:
+		// A different candidate replied: only switch if it beats the current route.
+		curIsRadmin := IsRadminAddr(cur)
+		newIsRadmin := IsRadminAddr(addrCopy)
+		shouldPromote := false
+		if hasRTT {
+			if curIsRadmin && !newIsRadmin && (mb.activeP2PRTT == 0 || rtt < mb.activeP2PRTT || mb.activeP2PRTT > 40*time.Millisecond) {
+				shouldPromote = true
+			} else if curIsRadmin == newIsRadmin && mb.activeP2PRTT > 0 && rtt+15*time.Millisecond < mb.activeP2PRTT && float64(rtt) < float64(mb.activeP2PRTT)*0.75 {
+				shouldPromote = true
+			}
+		} else if curIsRadmin && !newIsRadmin && mb.activeP2PRTT > 60*time.Millisecond {
+			// Opportunistically upgrade from slow Radmin when direct non-Radmin WireGuard packets arrive.
+			shouldPromote = true
+		}
+		if shouldPromote {
+			mb.activeP2P = addrCopy
+			mb.lastP2PRecv = now
+			if hasRTT {
+				mb.activeP2PRTT = rtt
+				mb.rttMicro.Store(rtt.Microseconds())
+			}
+		}
+	}
 	mb.mu.Unlock()
 	mb.route.Store(RouteP2PDirect)
 }
@@ -678,10 +839,14 @@ func (mb *MagicBind) sendPunches() {
 	if mb.cfg.DisableUDP || mb.cfg.DisableP2P || mb.cfg.PreferRelay {
 		return
 	}
+	now := time.Now()
 	mb.mu.RLock()
 	pc := mb.udpConn
 	cands := append([]*net.UDPAddr(nil), mb.candidates...)
 	active := mb.activeP2P
+	openedAt := mb.openedAt
+	lastP2P := mb.lastP2PRecv
+	lastProbeAll := mb.lastProbeAllAt
 	mb.mu.RUnlock()
 	if pc == nil || (len(cands) == 0 && active == nil) {
 		return
@@ -700,14 +865,37 @@ func (mb *MagicBind) sendPunches() {
 	if len(mb.pendingPunches) > 32 {
 		mb.pendingPunches = make(map[string]time.Time)
 	}
-	mb.pendingPunches[nonceHex] = time.Now()
+	mb.pendingPunches[nonceHex] = now
 	mb.mu.Unlock()
 
 	if active != nil {
 		_, _ = pc.WriteToUDP(pkt[:], active)
 	}
-	for _, c := range cands {
-		_, _ = pc.WriteToUDP(pkt[:], c)
+
+	// Probe all candidates when no active P2P route exists, or periodically keep probing
+	// non-Radmin WAN/LAN candidates during early startup / whenever stuck on Radmin 26.x.
+	needProbeAll := active == nil || now.Sub(lastP2P) >= p2pSilentTimeout
+	if !needProbeAll {
+		if now.Sub(openedAt) < 20*time.Second && now.Sub(lastProbeAll) >= 1500*time.Millisecond {
+			needProbeAll = true
+		} else if IsRadminAddr(active) && now.Sub(lastProbeAll) >= 8*time.Second {
+			needProbeAll = true
+		}
+	}
+	if needProbeAll {
+		mb.mu.Lock()
+		mb.lastProbeAllAt = now
+		mb.mu.Unlock()
+		for _, c := range cands {
+			if active != nil && udpAddrEqual(active, c) {
+				continue
+			}
+			// If we already have a working Radmin route, only probe non-Radmin candidates to upgrade.
+			if active != nil && IsRadminAddr(active) && IsRadminAddr(c) {
+				continue
+			}
+			_, _ = pc.WriteToUDP(pkt[:], c)
+		}
 	}
 }
 
