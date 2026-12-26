@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -451,5 +453,122 @@ func TestMultiDisplayPortIsolation(t *testing.T) {
 	p3 := tunnel.PickFreeHostBasePortExcluding(p1+50, []int{p1, p2})
 	if p3 == p1 || p3 == p2 {
 		t.Fatalf("p3 collided with existing ports: p1=%d p2=%d p3=%d", p1, p2, p3)
+	}
+}
+
+func TestJoinRoomPreservesTempServerURL(t *testing.T) {
+	// Spin up an isolated "friend" signaling server on a random loopback port.
+	sig, err := server.NewSignalingServer(server.Config{
+		HTTPAddr:      "127.0.0.1:0",
+		UDPAddr:       "127.0.0.1:0",
+		PublicHost:    "127.0.0.1",
+		PublicScheme:  "ws",
+		PublicUDPPort: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sig.Close()
+	if _, err := sig.StartUDP("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: sig.Handler()}
+	go func() { _ = httpSrv.Serve(ln) }()
+	defer httpSrv.Close()
+
+	friendPort := ln.Addr().(*net.TCPAddr).Port
+	friendURL := fmt.Sprintf("ws://127.0.0.1:%d/ws", friendPort)
+
+	// Host connects to the friend server and creates a room.
+	hostDir := t.TempDir()
+	hostCfg, err := auth.LoadOrCreate(filepath.Join(hostDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostCfg.ServerURL = friendURL
+	hostSvc := NewWarpLinkService(hostCfg, hostDir)
+	hostSvc.wg.Add(1)
+	go hostSvc.serverLoop()
+	defer hostSvc.Shutdown()
+	if !hostSvc.waitForServerURL(friendURL, 5*time.Second) {
+		t.Fatalf("host failed to connect to %s", friendURL)
+	}
+	reqApproval := true
+	if err := hostSvc.sendWS(protocol.TypeCreateRoom, protocol.CreateRoom{
+		Preset:          protocol.PermFullControl,
+		HostBasePort:    48200,
+		AppName:         "Desktop",
+		RequireApproval: &reqApproval,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var roomCode string
+	for i := 0; i < 40; i++ {
+		hostSvc.mu.RLock()
+		roomCode = hostSvc.roomCode
+		hostSvc.mu.RUnlock()
+		if roomCode != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if roomCode == "" {
+		t.Fatal("host did not receive room_created")
+	}
+
+	// Guest starts with a DIFFERENT configured ServerURL (e.g., dead local server).
+	guestDir := t.TempDir()
+	guestCfg, err := auth.LoadOrCreate(filepath.Join(guestDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origURL = "ws://127.0.0.1:19999/ws"
+	guestCfg.ServerURL = origURL
+	if err := guestCfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	guestSvc := NewWarpLinkService(guestCfg, guestDir)
+	// Create a dummy Moonlight.exe so IsInstalled() passes.
+	_ = os.MkdirAll(guestSvc.rt.MoonlightDir(), 0o755)
+	_ = os.WriteFile(filepath.Join(guestSvc.rt.MoonlightDir(), "Moonlight.exe"), []byte("stub"), 0o644)
+
+	var gotJoinReq atomic.Bool
+	hostSvc.SetEmitter(func(name string, _ any) {
+		if name == "app:join_request" {
+			gotJoinReq.Store(true)
+		}
+	})
+
+	guestSvc.wg.Add(1)
+	go guestSvc.serverLoop()
+	defer guestSvc.Shutdown()
+
+	if err := guestSvc.JoinRoom(fmt.Sprintf("127.0.0.1:%d#%s", friendPort, roomCode)); err != nil {
+		t.Fatalf("JoinRoom failed: %v", err)
+	}
+
+	guestSvc.mu.RLock()
+	tempURL := guestSvc.tempServerURL
+	connURL := guestSvc.connectedURL
+	savedURL := guestSvc.cfg.ServerURL
+	guestSvc.mu.RUnlock()
+
+	if tempURL != friendURL || connURL != friendURL {
+		t.Fatalf("tempServerURL/connectedURL wiped or wrong: temp=%q conn=%q want=%q", tempURL, connURL, friendURL)
+	}
+	if savedURL != origURL {
+		t.Fatalf("cfg.ServerURL must NOT be overwritten: got %q want %q", savedURL, origURL)
+	}
+
+	// Wait briefly to confirm join_room actually reached the friend host.
+	for i := 0; i < 40 && !gotJoinReq.Load(); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !gotJoinReq.Load() {
+		t.Fatal("expected friend host to receive app:join_request from guest")
 	}
 }

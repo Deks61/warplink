@@ -1021,9 +1021,15 @@ func (s *WarpLinkService) CreateRoom(preset protocol.PermissionPreset, appName s
 	srvOK := s.serverOK
 	curURL := s.cfg.ServerURL
 	connURL := s.connectedURL
+	hadTemp := s.tempServerURL != ""
 	s.mu.RUnlock()
+	if hadTemp {
+		s.mu.Lock()
+		s.tempServerURL = ""
+		s.mu.Unlock()
+	}
 	isExternalVPS := strings.HasPrefix(strings.ToLower(curURL), "wss://")
-	if !isExternalVPS && (!srvOK || connURL != localURL) {
+	if !isExternalVPS && (!srvOK || connURL != localURL || hadTemp) {
 		if _, err := s.StartLocalServer(); err != nil {
 			return "", fmt.Errorf("нет связи с VPS и не удалось запустить локальный сервер: %w", err)
 		}
@@ -1410,41 +1416,46 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 	}
 
 	raw := strings.TrimSpace(roomInput)
+	hostPart := ""
 	codePart := raw
 	if idx := strings.Index(raw, "#"); idx != -1 {
-		hostPart := strings.TrimSpace(raw[:idx])
+		hostPart = strings.TrimSpace(raw[:idx])
 		codePart = strings.TrimSpace(raw[idx+1:])
-		if hostPart != "" {
-			targetURL := hostPart
-			if !strings.HasPrefix(targetURL, "ws://") && !strings.HasPrefix(targetURL, "wss://") {
-				if !strings.Contains(targetURL, ":") {
-					targetURL += ":8080"
-				}
-				targetURL = "ws://" + targetURL + "/ws"
-			}
-			s.mu.Lock()
-			changed := s.tempServerURL != targetURL || s.connectedURL != targetURL || !s.serverOK
-			s.tempServerURL = targetURL
-			s.mu.Unlock()
-			if changed {
-				s.log("info", "Подключение к серверу друга: "+targetURL)
-				s.ReconnectServer()
-				if !s.waitForServerURL(targetURL, 6*time.Second) {
-					s.mu.Lock()
-					s.tempServerURL = ""
-					s.mu.Unlock()
-					s.ReconnectServer()
-					return fmt.Errorf("не удалось достучаться до %s — проверь Radmin VPN и брандмауэр у друга", targetURL)
-				}
-			}
-		}
 	}
 
 	norm := protocol.NormalizeRoomCode(codePart)
 	if len(norm) != 6 {
 		return fmt.Errorf("код комнаты должен содержать 6 цифр (или формат 26.x.x.x#123-456)")
 	}
+
+	// Tear down any previous client session FIRST so DisconnectClient() cannot wipe
+	// the new tempServerURL we are about to connect to.
 	s.DisconnectClient()
+
+	if hostPart != "" {
+		targetURL := hostPart
+		if !strings.HasPrefix(targetURL, "ws://") && !strings.HasPrefix(targetURL, "wss://") {
+			if !strings.Contains(targetURL, ":") {
+				targetURL += ":8080"
+			}
+			targetURL = "ws://" + targetURL + "/ws"
+		}
+		s.mu.Lock()
+		changed := s.tempServerURL != targetURL || s.connectedURL != targetURL || !s.serverOK
+		s.tempServerURL = targetURL
+		s.mu.Unlock()
+		if changed {
+			s.log("info", "Подключение к серверу друга: "+targetURL)
+			s.ReconnectServer()
+			if !s.waitForServerURL(targetURL, 6*time.Second) {
+				s.mu.Lock()
+				s.tempServerURL = ""
+				s.mu.Unlock()
+				s.ReconnectServer()
+				return fmt.Errorf("не удалось достучаться до %s — проверь Radmin VPN и брандмауэр у друга", targetURL)
+			}
+		}
+	}
 
 	kp, err := tunnel.GenerateWGKeyPair()
 	if err != nil {

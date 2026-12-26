@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.0".
-var AppVersion = "v0.11.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.1".
+var AppVersion = "v0.11.1"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,14 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.11.1",
+		Title:       "Хотфикс входа в комнату друга (room not found)",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.11.1",
+		Notes: "- Исправлен баг в JoinRoom: DisconnectClient() вызывался после установки tempServerURL и сбрасывал подключение обратно на локальный 127.0.0.1:8080 перед отправкой join_room\n" +
+			"- Очистка tempServerURL при создании собственной комнаты (CreateRoom)",
+	},
 	{
 		Version:     "v0.11.0",
 		Title:       "Два рабочих курсора, починка друзей и чистый выход без мусора в трее",
