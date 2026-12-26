@@ -5,6 +5,7 @@ import {
   Bot,
   MessageSquare,
   Minus,
+  RefreshCw,
   Send,
   Square,
   Trash2,
@@ -113,6 +114,7 @@ export default function App() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
 
@@ -286,6 +288,23 @@ export default function App() {
     );
   };
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await AppAPI.checkUpdate();
+      setUpdateInfo(info);
+      if (info.available) {
+        notify(`Доступна новая версия ${info.latest_version}!`, 'ok');
+      } else {
+        notify(`У тебя уже последняя версия (${info.current_version})`, 'info');
+      }
+    } catch (e) {
+      notify(`Ошибка проверки обновлений: ${e}`, 'err');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   const handleApplyUpdate = async () => {
     setUpdating(true);
     try {
@@ -307,7 +326,7 @@ export default function App() {
     }
   };
 
-  const currentVersion = updateInfo?.current_version || 'v0.10.0';
+  const currentVersion = updateInfo?.current_version || 'v0.11.2';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -330,7 +349,7 @@ export default function App() {
           </div>
 
           <div className="wails-no-drag flex items-center gap-1.5 shrink-0">
-            {updateInfo?.available && (
+            {updateInfo?.available ? (
               <button
                 type="button"
                 disabled={updating}
@@ -339,6 +358,17 @@ export default function App() {
               >
                 <ArrowUpCircle className="w-3.5 h-3.5" />
                 {updating ? 'Обновляю...' : `Обновить до ${updateInfo.latest_version}`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdate()}
+                title="Проверить обновления на GitHub"
+                className="h-7 px-2.5 rounded-md text-[12.5px] text-mute hover:text-white hover:bg-white/[0.07] flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                <span>{checkingUpdate ? 'Проверяю...' : 'Обновить'}</span>
               </button>
             )}
 

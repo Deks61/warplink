@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.1".
-var AppVersion = "v0.11.1"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.2".
+var AppVersion = "v0.11.2"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,13 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.11.2",
+		Title:       "Кнопка проверки обновлений в шапке",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.11.2",
+		Notes: "- Возвращена постоянная кнопка «Обновить» (проверка обновлений на GitHub) в верхнюю панель окна",
+	},
 	{
 		Version:     "v0.11.1",
 		Title:       "Хотфикс входа в комнату друга (room not found)",
