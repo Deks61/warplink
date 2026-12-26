@@ -175,6 +175,10 @@ func (n *WgNode) Stats() BindStats {
 	return n.bind.Stats()
 }
 
+func (n *WgNode) DebugInfo() BindDebugInfo {
+	return n.bind.DebugInfo()
+}
+
 func (n *WgNode) Close() {
 	n.mu.Lock()
 	if n.closed {

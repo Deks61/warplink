@@ -1781,8 +1781,10 @@ func (s *WarpLinkService) handleSignal(env protocol.Envelope) {
 			if uc.WGPubKey != "" {
 				_ = hs.node.SetPeer(uc.WGPubKey)
 			}
+			s.log("info", fmt.Sprintf("Кандидаты гостя %s: %v", hs.clientName, uc.Candidates))
 			hs.node.SetPeerCandidates(uc.Candidates)
 		} else if cs != nil && cs.id == uc.SessionID {
+			s.log("info", fmt.Sprintf("Кандидаты хоста: %v", uc.Candidates))
 			select {
 			case cs.peerReady <- uc:
 			default:
@@ -1899,6 +1901,7 @@ func (s *WarpLinkService) handleHostPeerJoined(pj protocol.PeerJoined) {
 	}
 
 	cands := node.LocalCandidates(s.ctx)
+	s.log("info", fmt.Sprintf("Локальные кандидаты хоста: %v", cands))
 	node.SetPeerCandidates(pj.Candidates)
 
 	s.mu.Lock()
@@ -2074,6 +2077,7 @@ func (s *WarpLinkService) handleClientRoomMatched(rm protocol.RoomMatched) {
 	}
 
 	cands := node.LocalCandidates(s.ctx)
+	s.log("info", fmt.Sprintf("Локальные кандидаты клиента: %v", cands))
 	_ = s.sendWS(protocol.TypeUpdateCandidates, protocol.UpdateCandidates{
 		SessionID:  rm.SessionID,
 		WGPubKey:   kp.PublicHex,

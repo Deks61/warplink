@@ -198,8 +198,19 @@ export function Sidebar({
                     <div className="text-[13.5px] font-semibold text-white truncate">
                       {g.client_name}
                     </div>
-                    <div className="text-[12px] text-[#46C46E]">
-                      {g.rtt_ms > 0 ? `${Math.round(g.rtt_ms)} мс` : 'Подключён'}
+                    <div
+                      className={`text-[12px] ${
+                        g.route_mode === 'p2p_direct' && g.via_radmin && g.rtt_ms > 60
+                          ? 'text-[#F5C563]'
+                          : 'text-[#46C46E]'
+                      }`}
+                    >
+                      {g.route_mode === 'p2p_direct'
+                        ? g.via_radmin
+                          ? 'Radmin'
+                          : 'Direct UDP'
+                        : 'Relay'}
+                      {g.rtt_ms > 0 ? ` · ${Math.round(g.rtt_ms)} мс` : ''}
                     </div>
                   </div>
                 </div>

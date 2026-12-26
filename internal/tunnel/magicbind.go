@@ -55,6 +55,12 @@ type BindStats struct {
 	ViaRadmin bool      `json:"via_radmin"`
 }
 
+type BindDebugInfo struct {
+	Stats           BindStats `json:"stats"`
+	LocalCandidates []string  `json:"local_candidates"`
+	PeerCandidates  []string  `json:"peer_candidates"`
+}
+
 // magicEndpoint is a stable logical endpoint so WireGuard never drops its session
 // when MagicBind seamlessly switches between P2P Direct, UDP Relay, and WSS Relay.
 type magicEndpoint struct {
@@ -79,8 +85,9 @@ type MagicBind struct {
 	udpConn        *net.UDPConn
 	relayUDPAddr   *net.UDPAddr
 	relayRegAcked  bool
-	candidates     []*net.UDPAddr
-	activeP2P      *net.UDPAddr
+	candidates          []*net.UDPAddr
+	lastLocalCandidates []string
+	activeP2P           *net.UDPAddr
 	activeP2PRTT   time.Duration
 	openedAt       time.Time
 	lastP2PRecv    time.Time
@@ -316,6 +323,9 @@ func (mb *MagicBind) LocalCandidates(ctx context.Context) []string {
 	for _, c := range loopAddrs {
 		add(c)
 	}
+	mb.mu.Lock()
+	mb.lastLocalCandidates = append([]string(nil), out...)
+	mb.mu.Unlock()
 	return out
 }
 
@@ -580,7 +590,7 @@ func (mb *MagicBind) receiveUDP(packets [][]byte, sizes []int, eps []conn.Endpoi
 			continue
 		}
 
-		// 3. Direct P2P punch packet -> reply pong & promote candidate
+		// 3. Direct P2P punch packet -> reply pong, learn symmetric NAT port, & upgrade route
 		if n == 16 && string(pkt[:8]) == protocol.UDPMagicPunch {
 			sid := binary.BigEndian.Uint32(pkt[8:12])
 			if sid == mb.cfg.SessionID && !mb.cfg.DisableP2P && !mb.cfg.PreferRelay {
@@ -588,7 +598,16 @@ func (mb *MagicBind) receiveUDP(packets [][]byte, sizes []int, eps []conn.Endpoi
 				copy(pong[:8], protocol.UDPMagicPong)
 				copy(pong[8:16], pkt[8:16])
 				_, _ = pc.WriteToUDP(pong[:], remote)
+				mb.learnCandidate(remote)
+				mb.mu.RLock()
+				cur := mb.activeP2P
+				mb.mu.RUnlock()
 				mb.promoteP2P(remote)
+				// If a non-Radmin packet arrives while we were on Radmin, immediately
+				// probe back to measure RTT on the real punched NAT port.
+				if !IsRadminAddr(remote) && (cur == nil || IsRadminAddr(cur)) {
+					mb.sendSinglePunch(remote)
+				}
 			}
 			continue
 		}
@@ -803,8 +822,8 @@ func (mb *MagicBind) promoteP2PWithRTT(addr *net.UDPAddr, rtt time.Duration, has
 			} else if curIsRadmin == newIsRadmin && mb.activeP2PRTT > 0 && rtt+15*time.Millisecond < mb.activeP2PRTT && float64(rtt) < float64(mb.activeP2PRTT)*0.75 {
 				shouldPromote = true
 			}
-		} else if curIsRadmin && !newIsRadmin && mb.activeP2PRTT > 60*time.Millisecond {
-			// Opportunistically upgrade from slow Radmin when direct non-Radmin WireGuard packets arrive.
+		} else if curIsRadmin && !newIsRadmin && (mb.activeP2PRTT == 0 || mb.activeP2PRTT > 40*time.Millisecond) {
+			// Opportunistically upgrade from slow/unmeasured Radmin when direct non-Radmin packets arrive.
 			shouldPromote = true
 		}
 		if shouldPromote {
@@ -818,6 +837,73 @@ func (mb *MagicBind) promoteP2PWithRTT(addr *net.UDPAddr, rtt time.Duration, has
 	}
 	mb.mu.Unlock()
 	mb.route.Store(RouteP2PDirect)
+}
+
+func (mb *MagicBind) learnCandidate(remote *net.UDPAddr) {
+	if remote == nil || mb.cfg.DisableP2P || mb.cfg.PreferRelay {
+		return
+	}
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	for _, c := range mb.candidates {
+		if udpAddrEqual(c, remote) {
+			return
+		}
+	}
+	if len(mb.candidates) >= 32 {
+		return
+	}
+	cp := &net.UDPAddr{
+		IP:   append(net.IP(nil), remote.IP...),
+		Port: remote.Port,
+		Zone: remote.Zone,
+	}
+	mb.candidates = append(mb.candidates, cp)
+}
+
+func (mb *MagicBind) sendSinglePunch(target *net.UDPAddr) {
+	if target == nil || mb.cfg.DisableUDP || mb.cfg.DisableP2P || mb.cfg.PreferRelay {
+		return
+	}
+	mb.mu.RLock()
+	pc := mb.udpConn
+	mb.mu.RUnlock()
+	if pc == nil {
+		return
+	}
+	var nonce [4]byte
+	_, _ = rand.Read(nonce[:])
+	nonceHex := hex.EncodeToString(nonce[:])
+
+	var pkt [16]byte
+	copy(pkt[:8], protocol.UDPMagicPunch)
+	binary.BigEndian.PutUint32(pkt[8:12], mb.cfg.SessionID)
+	copy(pkt[12:16], nonce[:])
+
+	mb.mu.Lock()
+	if len(mb.pendingPunches) > 32 {
+		mb.pendingPunches = make(map[string]time.Time)
+	}
+	mb.pendingPunches[nonceHex] = time.Now()
+	mb.mu.Unlock()
+
+	_, _ = pc.WriteToUDP(pkt[:], target)
+}
+
+func (mb *MagicBind) DebugInfo() BindDebugInfo {
+	st := mb.Stats()
+	mb.mu.RLock()
+	local := append([]string(nil), mb.lastLocalCandidates...)
+	peers := make([]string, 0, len(mb.candidates))
+	for _, c := range mb.candidates {
+		peers = append(peers, c.String())
+	}
+	mb.mu.RUnlock()
+	return BindDebugInfo{
+		Stats:           st,
+		LocalCandidates: local,
+		PeerCandidates:  peers,
+	}
 }
 
 func (mb *MagicBind) sendRelayRegister() {

@@ -256,6 +256,63 @@ func (s *WarpLinkService) LocalBridgeHandler() http.Handler {
 		_ = json.NewEncoder(w).Encode(msg)
 	})
 
+	mux.HandleFunc("/debug/net", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		type netSessionDebug struct {
+			SessionID       uint32   `json:"session_id"`
+			Name            string   `json:"name"`
+			RouteMode       string   `json:"route_mode"`
+			PeerAddr        string   `json:"peer_addr"`
+			ViaRadmin       bool     `json:"via_radmin"`
+			RTTMs           float64  `json:"rtt_ms"`
+			LocalCandidates []string `json:"local_candidates"`
+			PeerCandidates  []string `json:"peer_candidates"`
+		}
+		s.mu.RLock()
+		hosts := make([]netSessionDebug, 0, len(s.hostSessions))
+		for _, hs := range s.hostSessions {
+			if hs.node == nil {
+				continue
+			}
+			di := hs.node.DebugInfo()
+			hosts = append(hosts, netSessionDebug{
+				SessionID:       hs.id,
+				Name:            hs.clientName,
+				RouteMode:       string(di.Stats.RouteMode),
+				PeerAddr:        di.Stats.PeerAddr,
+				ViaRadmin:       di.Stats.ViaRadmin,
+				RTTMs:           di.Stats.RTTMs,
+				LocalCandidates: di.LocalCandidates,
+				PeerCandidates:  di.PeerCandidates,
+			})
+		}
+		var cli *netSessionDebug
+		if s.cliSess != nil && s.cliSess.node != nil {
+			di := s.cliSess.node.DebugInfo()
+			cli = &netSessionDebug{
+				SessionID:       s.cliSess.id,
+				Name:            s.cliSess.hostName,
+				RouteMode:       string(di.Stats.RouteMode),
+				PeerAddr:        di.Stats.PeerAddr,
+				ViaRadmin:       di.Stats.ViaRadmin,
+				RTTMs:           di.Stats.RTTMs,
+				LocalCandidates: di.LocalCandidates,
+				PeerCandidates:  di.PeerCandidates,
+			}
+		}
+		s.mu.RUnlock()
+
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":        AppVersion,
+			"host_sessions":  hosts,
+			"client_session": cli,
+		})
+	})
+
 	return mux
 }
 

@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.0".
-var AppVersion = "v0.12.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.1".
+var AppVersion = "v0.12.1"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,15 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.12.1",
+		Title:       "Фикс пробития Direct UDP при Symmetric NAT + диагностика",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.12.1",
+		Notes: "- Авто-обучение реального NAT-порта пира (learnCandidate) и немедленный встречный punch для замера RTT — пробивает Direct WAN даже при связке Cone NAT + Symmetric NAT\n" +
+			"- Бейдж Direct UDP / Radmin в карточке «Гость на твоём ПК» в сайдбаре\n" +
+			"- Логирование кандидатов и локальный эндпоинт 127.0.0.1:48299/debug/net",
+	},
 	{
 		Version:     "v0.12.0",
 		Title:       "Прямой WAN UDP в обход Radmin TcpRelay",

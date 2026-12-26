@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-go/conn"
 	"github.com/local/warplink/internal/protocol"
 	"github.com/local/warplink/internal/server"
 )
@@ -333,5 +334,89 @@ func TestMagicBindPromotesDirectWANOverSlowRadmin(t *testing.T) {
 	st3 := mb.Stats()
 	if st3.ViaRadmin || st3.PeerAddr != "95.32.27.42:2803" {
 		t.Fatalf("must not downgrade from fast direct WAN back to slow Radmin, got %+v", st3)
+	}
+}
+
+func TestMagicBindLearnsSymmetricNATRemotePort(t *testing.T) {
+	hostMB, err := NewMagicBind(MagicBindConfig{SessionID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := hostMB.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	defer hostMB.Close()
+
+	// Host starts on Radmin 26.x with no RTT measured yet.
+	radminAddr := &net.UDPAddr{IP: net.IPv4(26, 39, 96, 24), Port: 55555}
+	hostMB.promoteP2PWithRTT(radminAddr, 0, false)
+	if !hostMB.Stats().ViaRadmin {
+		t.Fatal("expected initial route via Radmin")
+	}
+
+	// Simulate a peer behind symmetric NAT punching from an unannounced direct port IP:Y.
+	peerPC, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peerPC.Close()
+	hostPort := hostMB.udpConn.LocalAddr().(*net.UDPAddr).Port
+	hostAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: hostPort}
+
+	// Send WLPUNCH1 from peerPC to hostMB.
+	var punch [16]byte
+	copy(punch[:8], protocol.UDPMagicPunch)
+	binary.BigEndian.PutUint32(punch[8:12], 42)
+	punch[12], punch[13], punch[14], punch[15] = 1, 2, 3, 4
+	_, err = peerPC.WriteToUDP(punch[:], hostAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Host's receiveUDP goroutine must handle the punch, learn peerPC, and reply pong + reverse punch.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bufs := [][]byte{make([]byte, 2048)}
+		sizes := []int{0}
+		eps := make([]conn.Endpoint, 1)
+		_, _ = hostMB.receiveUDP(bufs, sizes, eps)
+	}()
+
+	var gotPong, gotReversePunch bool
+	rbuf := make([]byte, 64)
+	for i := 0; i < 4 && !(gotPong && gotReversePunch); i++ {
+		_ = peerPC.SetReadDeadline(time.Now().Add(800 * time.Millisecond))
+		rn, _, rerr := peerPC.ReadFromUDP(rbuf)
+		if rerr != nil {
+			break
+		}
+		if rn == 16 && string(rbuf[:8]) == protocol.UDPMagicPong {
+			gotPong = true
+		}
+		if rn == 16 && string(rbuf[:8]) == protocol.UDPMagicPunch {
+			gotReversePunch = true
+		}
+	}
+	_ = hostMB.Close()
+	<-done
+
+	if !gotPong || !gotReversePunch {
+		t.Fatalf("expected host to send pong (%v) and reverse punch (%v) to learned port", gotPong, gotReversePunch)
+	}
+	di := hostMB.DebugInfo()
+	if di.Stats.ViaRadmin {
+		t.Fatalf("expected host to upgrade away from Radmin to learned direct port, got %+v", di.Stats)
+	}
+	wantPeer := peerPC.LocalAddr().String()
+	found := false
+	for _, c := range di.PeerCandidates {
+		if c == wantPeer {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected %s learned in PeerCandidates, got %v", wantPeer, di.PeerCandidates)
 	}
 }
