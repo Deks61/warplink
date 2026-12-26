@@ -4,13 +4,16 @@ import (
 	_ "embed"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/local/warplink"
 	"github.com/local/warplink/internal/app"
 	"github.com/local/warplink/internal/audio"
 	"github.com/local/warplink/internal/auth"
+	"github.com/local/warplink/internal/engine"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -19,13 +22,20 @@ import (
 var appIconPNG []byte
 
 func main() {
+	if !acquireSingleInstance() {
+		return
+	}
+	defer releaseSingleInstance()
+
 	app.CleanupOldExecutable()
 
 	baseDir, err := auth.DefaultDir()
 	if err != nil {
 		log.Fatalf("resolve data dir: %v", err)
 	}
-	_ = audio.RestoreIfNeeded(filepath.Join(baseDir, "host"))
+	hostDir := filepath.Join(baseDir, "host")
+	engine.KillOrphanWarpLinkApollo(hostDir)
+	_ = audio.RestoreIfNeeded(hostDir)
 	cfg, err := auth.LoadOrCreate("")
 	if err != nil {
 		log.Fatalf("load config: %v", err)
@@ -39,6 +49,7 @@ func main() {
 	}
 
 	icon := appIconPNG
+	var tray *application.SystemTray
 
 	wailsApp := application.New(application.Options{
 		Name:        "WarpLink",
@@ -52,6 +63,10 @@ func main() {
 		},
 		OnShutdown: func() {
 			svc.Shutdown()
+			if tray != nil {
+				tray.Destroy()
+			}
+			sweepGhostTrayIcons()
 		},
 	})
 
@@ -110,16 +125,20 @@ func main() {
 		}
 	})
 
-	// Close-to-tray when hosting is active so friends/personal PCs stay reachable.
+	// By default, closing the window quits cleanly and tears down Apollo, Moonlight, and tray icons.
+	// Minimizing to tray is opt-in via Settings -> minimize_to_tray.
 	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if svc.IsHostingActive() {
+		if svc.MinimizeToTray() && svc.IsHostingActive() {
 			mainWin.Hide()
 			e.Cancel()
+			return
 		}
+		overlayWin.Close()
+		wailsApp.Quit()
 	})
 
 	// System Tray integration
-	tray := wailsApp.SystemTray.New()
+	tray = wailsApp.SystemTray.New()
 	tray.SetIcon(icon)
 	tray.SetTooltip("WarpLink")
 
@@ -139,7 +158,7 @@ func main() {
 	})
 	trayMenu.AddSeparator()
 	trayMenu.Add("Выход").OnClick(func(_ *application.Context) {
-		svc.StopHosting()
+		overlayWin.Close()
 		wailsApp.Quit()
 	})
 	tray.SetMenu(trayMenu)
@@ -147,6 +166,14 @@ func main() {
 		mainWin.Show()
 		mainWin.Focus()
 	})
+
+	// Graceful shutdown on OS signals (SIGINT / SIGTERM).
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		wailsApp.Quit()
+	}()
 
 	svc.Start()
 

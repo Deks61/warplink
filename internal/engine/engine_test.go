@@ -485,3 +485,26 @@ func TestMoonlightMultiStreamArgsAndAbsoluteMouse(t *testing.T) {
 		}
 	}
 }
+
+func TestHostConfigEnforcesNoTrayAndJobObject(t *testing.T) {
+	conf := GenerateSunshineConfig(HostConfigOptions{
+		BasePort: 48200,
+		HostDir:  `C:\WarpLink\host`,
+	})
+	for _, want := range []string{
+		"system_tray = disabled",
+		"enable_discovery = disabled",
+		"upnp = disabled",
+		"install_steam_audio_drivers = disabled",
+		"keep_sink_default = disabled",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("expected %q in generated sunshine.conf:\n%s", want, conf)
+		}
+	}
+	// Smoke test Job Object creation/close (no-op on non-Windows).
+	CloseProcessJob()
+	if err := AssignPIDToJob(0); err != nil {
+		t.Fatalf("AssignPIDToJob(0) failed: %v", err)
+	}
+}

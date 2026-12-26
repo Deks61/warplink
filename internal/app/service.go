@@ -92,6 +92,7 @@ type SettingsDTO struct {
 	PreferRelay       bool              `json:"prefer_relay"`
 	EchoCancelDiscord bool              `json:"echo_cancel_discord"`
 	SharePreview      bool              `json:"share_preview"`
+	MinimizeToTray    bool              `json:"minimize_to_tray"`
 	OverlayHotkey     string            `json:"overlay_hotkey"`
 	Stream            auth.StreamPreset `json:"stream"`
 }
@@ -193,12 +194,14 @@ type WarpLinkService struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu           sync.RWMutex
-	ws           *websocket.Conn
-	wsWriteMu    sync.Mutex
-	serverOK     bool
-	connectedURL string
-	serverPingMs int64
+	mu            sync.RWMutex
+	pingMu        sync.Mutex
+	ws            *websocket.Conn
+	wsWriteMu     sync.Mutex
+	serverOK      bool
+	connectedURL  string
+	tempServerURL string
+	serverPingMs  int64
 	serverErr    string
 	reconnectCh  chan struct{}
 	myHosts      []protocol.HostInfo
@@ -242,6 +245,7 @@ type WarpLinkService struct {
 	friendLive       map[string]FriendLiveStatus
 	pendingKnocks    map[string]FriendKnockPayload
 	pendingApprovals map[string]protocol.JoinRequest
+	invitedDeviceIDs map[string]protocol.PermissionPreset
 	hotkeys          hotkeyManager
 	lastPanicAt      time.Time
 	overlay          overlayState
@@ -253,6 +257,7 @@ type WarpLinkService struct {
 	guestCanSwitchDisplay bool
 	secondaryHosts        map[string]*engine.HostProcess
 	cursorOverlay         *cursor.OverlayManager
+	cursorInjector        *cursor.InputInjector
 	cursorTracker         *cursor.Tracker
 	cursorState           protocol.CursorStateMsg
 	remoteDisplays        []protocol.DisplayMeta
@@ -277,6 +282,7 @@ func NewWarpLinkService(cfg *auth.Config, baseDir string) *WarpLinkService {
 		friendLive:       make(map[string]FriendLiveStatus),
 		pendingKnocks:    make(map[string]FriendKnockPayload),
 		pendingApprovals:      make(map[string]protocol.JoinRequest),
+		invitedDeviceIDs:      make(map[string]protocol.PermissionPreset),
 		guestCanSwitchDisplay: true,
 		secondaryHosts:        make(map[string]*engine.HostProcess),
 	}
@@ -362,16 +368,29 @@ func (s *WarpLinkService) Shutdown() {
 	s.mu.Lock()
 	om := s.cursorOverlay
 	s.cursorOverlay = nil
+	inj := s.cursorInjector
+	s.cursorInjector = nil
 	ws := s.ws
 	s.ws = nil
 	s.mu.Unlock()
+	if inj != nil {
+		inj.Close()
+	}
 	if om != nil {
 		om.Close()
 	}
 	if ws != nil {
 		_ = ws.CloseNow()
 	}
+	engine.KillOrphanWarpLinkApollo(s.rt.HostDir())
+	engine.CloseProcessJob()
 	s.wg.Wait()
+}
+
+func (s *WarpLinkService) MinimizeToTray() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg.MinimizeToTray
 }
 
 func (s *WarpLinkService) emitEvent(name string, data any) {
@@ -546,6 +565,7 @@ func (s *WarpLinkService) settingsDTO() SettingsDTO {
 		PreferRelay:       s.cfg.PreferRelay,
 		EchoCancelDiscord: s.cfg.EchoCancelDiscord,
 		SharePreview:      s.cfg.SharePreview,
+		MinimizeToTray:    s.cfg.MinimizeToTray,
 		OverlayHotkey:     s.cfg.OverlayHotkey,
 		Stream:            s.cfg.Stream,
 	}
@@ -585,6 +605,7 @@ func (s *WarpLinkService) SaveSettings(dto SettingsDTO) (SettingsDTO, error) {
 	s.cfg.EchoCancelConfigured = true
 	s.cfg.SharePreview = dto.SharePreview
 	s.cfg.SharePreviewConfigured = true
+	s.cfg.MinimizeToTray = dto.MinimizeToTray
 	if dto.OverlayHotkey != "" {
 		s.cfg.OverlayHotkey = dto.OverlayHotkey
 	}
@@ -805,9 +826,15 @@ func (s *WarpLinkService) StopHosting() {
 	roomCode := s.roomCode
 	s.roomActive = false
 	s.roomCode = ""
+	s.invitedDeviceIDs = make(map[string]protocol.PermissionPreset)
 	sessions := s.hostSessions
 	s.hostSessions = make(map[uint32]*hostSession)
+	inj := s.cursorInjector
 	s.mu.Unlock()
+
+	if inj != nil {
+		inj.ReleaseAll()
+	}
 
 	if roomCode != "" {
 		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: roomCode})
@@ -866,13 +893,10 @@ func (s *WarpLinkService) startLocalServer(switchClient bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	udpWarn := ""
 	if _, err := sig.StartUDP(":51820"); err != nil {
-		_ = sig.Close()
-		s.mu.Lock()
-		s.localSrvErr = "Порт 51820/UDP занят: " + err.Error()
-		s.mu.Unlock()
-		s.emitSnapshot()
-		return "", fmt.Errorf("не удалось открыть UDP 51820: %w", err)
+		udpWarn = "Порт 51820/UDP занят: " + err.Error() + " (друзья работают, но P2P-релей через этот ПК недоступен)"
+		s.log("warn", udpWarn)
 	}
 
 	ln, err := net.Listen("tcp", ":8080")
@@ -899,7 +923,7 @@ func (s *WarpLinkService) startLocalServer(switchClient bool) (string, error) {
 	s.localSrvRunning = true
 	s.localSrvIP = pubIP
 	s.localSrvRadmin = isRadmin
-	s.localSrvErr = ""
+	s.localSrvErr = udpWarn
 	if switchClient {
 		s.cfg.ServerURL = "ws://127.0.0.1:8080/ws"
 		_ = s.cfg.Save()
@@ -943,7 +967,8 @@ func (s *WarpLinkService) StopLocalServer() {
 }
 
 // detectRadminOrLANIP prefers Radmin VPN's 26.0.0.0/8 virtual adapter,
-// falling back to a private LAN IPv4 address, then 127.0.0.1.
+// skipping virtual hypervisor adapters (WSL/Hyper-V/Docker/VirtualBox/VMware),
+// then falls back to a private LAN IPv4 address, then 127.0.0.1.
 func detectRadminOrLANIP() (string, bool) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -954,6 +979,15 @@ func detectRadminOrLANIP() (string, bool) {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
+		nameLow := strings.ToLower(iface.Name)
+		isVirtual := strings.Contains(nameLow, "vethernet") ||
+			strings.Contains(nameLow, "wsl") ||
+			strings.Contains(nameLow, "hyper-v") ||
+			strings.Contains(nameLow, "docker") ||
+			strings.Contains(nameLow, "virtualbox") ||
+			strings.Contains(nameLow, "vmware") ||
+			strings.Contains(nameLow, "vbox") ||
+			strings.Contains(nameLow, "teredo")
 		addrs, _ := iface.Addrs()
 		for _, a := range addrs {
 			ipNet, ok := a.(*net.IPNet)
@@ -968,7 +1002,7 @@ func detectRadminOrLANIP() (string, bool) {
 			if ip4[0] == 26 {
 				return ip4.String(), true
 			}
-			if lanFallback == "" && (ip4[0] == 192 && ip4[1] == 168 || ip4[0] == 10 || (ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31)) {
+			if !isVirtual && lanFallback == "" && (ip4[0] == 192 && ip4[1] == 168 || ip4[0] == 10 || (ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31)) {
 				lanFallback = ip4.String()
 			}
 		}
@@ -1057,6 +1091,7 @@ func (s *WarpLinkService) CloseRoom() error {
 	code := s.roomCode
 	s.roomActive = false
 	s.roomCode = ""
+	s.invitedDeviceIDs = make(map[string]protocol.PermissionPreset)
 	s.mu.Unlock()
 	if code != "" {
 		_ = s.sendWS(protocol.TypeCloseRoom, protocol.CloseRoom{RoomCode: code})
@@ -1138,9 +1173,20 @@ func (s *WarpLinkService) UpdateGuestPermissions(sessionID uint32, perms protoco
 	if !perms.VirtualCursor || perms.Mouse {
 		s.mu.RLock()
 		om := s.cursorOverlay
+		inj := s.cursorInjector
 		s.mu.RUnlock()
 		if om != nil {
 			om.RemoveGuest(fmt.Sprintf("%d", sessionID))
+		}
+		if inj != nil {
+			inj.ReleaseSession(sessionID)
+		}
+	} else if !perms.VirtualCursorClick {
+		s.mu.RLock()
+		inj := s.cursorInjector
+		s.mu.RUnlock()
+		if inj != nil {
+			inj.ReleaseSession(sessionID)
 		}
 	}
 
@@ -1377,14 +1423,17 @@ func (s *WarpLinkService) JoinRoom(roomInput string) error {
 				targetURL = "ws://" + targetURL + "/ws"
 			}
 			s.mu.Lock()
-			changed := s.cfg.ServerURL != targetURL || s.connectedURL != targetURL || !s.serverOK
-			s.cfg.ServerURL = targetURL
-			_ = s.cfg.Save()
+			changed := s.tempServerURL != targetURL || s.connectedURL != targetURL || !s.serverOK
+			s.tempServerURL = targetURL
 			s.mu.Unlock()
 			if changed {
 				s.log("info", "Подключение к серверу друга: "+targetURL)
 				s.ReconnectServer()
 				if !s.waitForServerURL(targetURL, 6*time.Second) {
+					s.mu.Lock()
+					s.tempServerURL = ""
+					s.mu.Unlock()
+					s.ReconnectServer()
 					return fmt.Errorf("не удалось достучаться до %s — проверь Radmin VPN и брандмауэр у друга", targetURL)
 				}
 			}
@@ -1436,6 +1485,8 @@ func (s *WarpLinkService) DisconnectClient() {
 	s.mu.Lock()
 	cs := s.cliSess
 	s.cliSess = nil
+	hadTemp := s.tempServerURL != ""
+	s.tempServerURL = ""
 	s.cursorState = protocol.CursorStateMsg{}
 	s.remoteDisplays = nil
 	s.remoteActiveStreams = nil
@@ -1459,6 +1510,9 @@ func (s *WarpLinkService) DisconnectClient() {
 		if cs.node != nil {
 			cs.node.Close()
 		}
+	}
+	if hadTemp {
+		s.ReconnectServer()
 	}
 	s.emitSnapshot()
 }
@@ -1528,7 +1582,10 @@ func (s *WarpLinkService) serverLoop() {
 
 func (s *WarpLinkService) runServerSession() error {
 	s.mu.RLock()
-	url := s.cfg.ServerURL
+	url := s.tempServerURL
+	if url == "" {
+		url = s.cfg.ServerURL
+	}
 	s.mu.RUnlock()
 	if url == "" {
 		return fmt.Errorf("не указан адрес сервера сигналинга")

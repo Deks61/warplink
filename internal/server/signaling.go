@@ -212,24 +212,36 @@ func (s *SignalingServer) Close() error {
 	return s.relay.Close()
 }
 
+func (s *SignalingServer) SetPublicHost(host string) {
+	s.mu.Lock()
+	s.cfg.PublicHost = strings.TrimSpace(host)
+	s.mu.Unlock()
+}
+
 func (s *SignalingServer) publicUDPAddr() string {
+	s.mu.RLock()
 	host := s.cfg.PublicHost
+	port := s.cfg.PublicUDPPort
+	s.mu.RUnlock()
 	if host == "" {
 		if ua := s.relay.UDPAddr(); ua != nil {
 			return ua.String()
 		}
 		host = "127.0.0.1"
 	}
-	return fmt.Sprintf("%s:%d", host, s.cfg.PublicUDPPort)
+	return fmt.Sprintf("%s:%d", host, port)
 }
 
 func (s *SignalingServer) publicWSSRelayURL(sessionID uint32, role, tokenHex string) string {
+	s.mu.RLock()
 	host := s.cfg.PublicHost
+	scheme := s.cfg.PublicScheme
+	s.mu.RUnlock()
 	if host == "" {
 		host = "127.0.0.1"
 	}
 	return fmt.Sprintf("%s://%s/relay/ws?session=%d&role=%s&token=%s",
-		s.cfg.PublicScheme, host, sessionID, role, tokenHex)
+		scheme, host, sessionID, role, tokenHex)
 }
 
 func (s *SignalingServer) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -790,11 +802,16 @@ func (s *SignalingServer) handleJoinRoom(ctx context.Context, client *peerConn, 
 			HostName:   host.deviceName,
 			TimeoutSec: int(timeout.Seconds()),
 		})
+		remoteIP := client.remoteIP
+		if hostOnly, _, err := net.SplitHostPort(remoteIP); err == nil && hostOnly != "" {
+			remoteIP = hostOnly
+		}
 		_ = host.send(ctx, protocol.TypeJoinRequest, protocol.JoinRequest{
 			PendingID:  pendingID,
 			RoomCode:   formatted,
 			ClientID:   client.id,
 			ClientName: clientName,
+			RemoteIP:   remoteIP,
 			Preset:     preset,
 		})
 		return

@@ -77,33 +77,35 @@ const (
 )
 
 type GuestPermissions struct {
-	Gamepad       bool `json:"gamepad"`
-	Keyboard      bool `json:"keyboard"`
-	Mouse         bool `json:"mouse"`
-	VirtualCursor bool `json:"virtual_cursor"`
+	Gamepad            bool `json:"gamepad"`
+	Keyboard           bool `json:"keyboard"`
+	Mouse              bool `json:"mouse"`
+	VirtualCursor      bool `json:"virtual_cursor"`
+	VirtualCursorClick bool `json:"virtual_cursor_click"`
 }
 
 func PermissionsForPreset(preset PermissionPreset) GuestPermissions {
 	switch preset {
 	case PermViewOnly:
-		return GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false, VirtualCursor: true}
+		return GuestPermissions{Gamepad: false, Keyboard: false, Mouse: false, VirtualCursor: true, VirtualCursorClick: false}
 	case PermCoopGamepad:
-		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true}
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true, VirtualCursorClick: false}
 	case PermFullControl:
-		return GuestPermissions{Gamepad: true, Keyboard: true, Mouse: true, VirtualCursor: false}
+		// Full Control uses the dual interactive working cursor by default (host keeps their own cursor free).
+		return GuestPermissions{Gamepad: true, Keyboard: true, Mouse: false, VirtualCursor: true, VirtualCursorClick: true}
 	default:
-		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true}
+		return GuestPermissions{Gamepad: true, Keyboard: false, Mouse: false, VirtualCursor: true, VirtualCursorClick: false}
 	}
 }
 
 func PresetFromPermissions(p GuestPermissions) PermissionPreset {
-	if p.Gamepad && p.Keyboard && p.Mouse {
+	if p.Gamepad && p.Keyboard && (p.Mouse || p.VirtualCursorClick) {
 		return PermFullControl
 	}
-	if p.Gamepad && !p.Keyboard && !p.Mouse {
+	if p.Gamepad && !p.Keyboard && !p.Mouse && !p.VirtualCursorClick {
 		return PermCoopGamepad
 	}
-	if !p.Gamepad && !p.Keyboard && !p.Mouse {
+	if !p.Gamepad && !p.Keyboard && !p.Mouse && !p.VirtualCursorClick {
 		return PermViewOnly
 	}
 	return PermFullControl
@@ -282,6 +284,7 @@ type JoinRequest struct {
 	RoomCode   string           `json:"room_code"`
 	ClientID   string           `json:"client_id"`
 	ClientName string           `json:"client_name"`
+	RemoteIP   string           `json:"remote_ip,omitempty"`
 	Preset     PermissionPreset `json:"preset"`
 }
 
@@ -370,11 +373,12 @@ type SwitchDisplayMsg struct {
 }
 
 type CursorStateMsg struct {
-	SessionID uint32 `json:"session_id,omitempty"`
-	Enabled   bool   `json:"enabled"`
-	RealMouse bool   `json:"real_mouse"`
-	ColorHex  string `json:"color_hex,omitempty"`
-	GuestName string `json:"guest_name,omitempty"`
+	SessionID   uint32 `json:"session_id,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	Interactive bool   `json:"interactive"`
+	RealMouse   bool   `json:"real_mouse"`
+	ColorHex    string `json:"color_hex,omitempty"`
+	GuestName   string `json:"guest_name,omitempty"`
 }
 
 type PeerJoined struct {

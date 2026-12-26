@@ -10,17 +10,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/local/warplink/internal/doctor"
 	"github.com/local/warplink/internal/engine"
 	"github.com/local/warplink/internal/protocol"
 )
+
+// FriendsEvent wraps the live friend list as a JSON object so Wails v3 event
+// dispatch never conflates a slice payload with positional arguments.
+type FriendsEvent struct {
+	Friends []FriendLiveStatus `json:"friends"`
+}
 
 type Friend struct {
 	ID            string                    `json:"id"`
@@ -129,7 +137,7 @@ func (s *WarpLinkService) signCanonical(payload string) (string, error) {
 
 func verifyCanonicalSig(pubKeyB64, deviceID, payload, sigB64 string, ts int64) bool {
 	now := time.Now().Unix()
-	if ts < now-60 || ts > now+60 {
+	if ts < now-300 || ts > now+300 {
 		return false
 	}
 	pub, err := base64.StdEncoding.DecodeString(pubKeyB64)
@@ -237,8 +245,18 @@ func (s *WarpLinkService) DeleteFriend(id string) error {
 	delete(s.friendLive, id)
 	err := s.saveFriendsLocked()
 	s.mu.Unlock()
-	s.emitEvent("app:friends", s.ListFriends())
+	s.emitFriends()
 	return err
+}
+
+func (s *WarpLinkService) emitFriends() {
+	s.emitEvent("app:friends", FriendsEvent{Friends: s.ListFriends()})
+}
+
+// RefreshFriends triggers an immediate parallel ping of all saved friends and returns the updated list.
+func (s *WarpLinkService) RefreshFriends() []FriendLiveStatus {
+	s.pingFriendsOnce()
+	return s.ListFriends()
 }
 
 func (s *WarpLinkService) isTrustedFriend(deviceID string) (bool, protocol.PermissionPreset) {
@@ -247,6 +265,12 @@ func (s *WarpLinkService) isTrustedFriend(deviceID string) (bool, protocol.Permi
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if preset, ok := s.invitedDeviceIDs[deviceID]; ok {
+		if !preset.Valid() {
+			preset = protocol.PermCoopGamepad
+		}
+		return true, preset
+	}
 	for _, f := range s.friends {
 		if f.DeviceID == deviceID && f.Trusted {
 			preset := f.DefaultPreset
@@ -262,19 +286,41 @@ func (s *WarpLinkService) isTrustedFriend(deviceID string) (bool, protocol.Permi
 func (s *WarpLinkService) friendsPingLoop() {
 	defer s.wg.Done()
 	s.pingFriendsOnce()
-	ticker := time.NewTicker(8 * time.Second)
+	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
+			s.refreshLocalPublicIP()
 			s.pingFriendsOnce()
 		}
 	}
 }
 
+func (s *WarpLinkService) refreshLocalPublicIP() {
+	pubIP, isRadmin := detectRadminOrLANIP()
+	s.mu.Lock()
+	changed := pubIP != s.localSrvIP || isRadmin != s.localSrvRadmin
+	s.localSrvIP = pubIP
+	s.localSrvRadmin = isRadmin
+	srv := s.localSrv
+	s.mu.Unlock()
+	if changed {
+		if srv != nil {
+			srv.SetPublicHost(pubIP)
+		}
+		s.emitSnapshot()
+	}
+}
+
 func (s *WarpLinkService) pingFriendsOnce() {
+	if !s.pingMu.TryLock() {
+		return
+	}
+	defer s.pingMu.Unlock()
+
 	s.mu.RLock()
 	list := make([]Friend, len(s.friends))
 	copy(list, s.friends)
@@ -283,60 +329,75 @@ func (s *WarpLinkService) pingFriendsOnce() {
 		return
 	}
 
-	cli := &http.Client{Timeout: 1500 * time.Millisecond}
+	cli := &http.Client{Timeout: 2000 * time.Millisecond}
+	var resMu sync.Mutex
 	changed := false
-	for _, f := range list {
-		start := time.Now()
-		resp, err := cli.Get(fmt.Sprintf("http://%s:8080/api/friend/ping", f.RadminIP))
-		var live FriendLiveStatus
-		live.Friend = f
-		if err == nil && resp.StatusCode == http.StatusOK {
-			var pr FriendPingResponse
-			if derr := json.NewDecoder(resp.Body).Decode(&pr); derr == nil {
-				live.Online = true
-				live.RTTMs = time.Since(start).Milliseconds()
-				live.Version = pr.Version
-				live.RoomActive = pr.RoomActive
-				live.Hosting = pr.Hosting
-				live.GPU = pr.GPU
-				live.Resolution = pr.Resolution
-				live.HasPreview = pr.HasPreview
-				if pr.DeviceID != "" && f.DeviceID == "" {
-					s.mu.Lock()
-					for i := range s.friends {
-						if s.friends[i].ID == f.ID && s.friends[i].DeviceID == "" {
-							s.friends[i].DeviceID = pr.DeviceID
-							_ = s.saveFriendsLocked()
-							break
-						}
-					}
-					s.mu.Unlock()
-				}
-			}
-			_ = resp.Body.Close()
-		} else if resp != nil {
-			_ = resp.Body.Close()
-		}
+	var wg sync.WaitGroup
 
-		s.mu.Lock()
-		prev := s.friendLive[f.ID]
-		s.friendLive[f.ID] = live
-		if prev.Online != live.Online || prev.RoomActive != live.RoomActive || prev.Hosting != live.Hosting || prev.RTTMs != live.RTTMs {
-			changed = true
-		}
-		if live.Online {
-			for i := range s.friends {
-				if s.friends[i].ID == f.ID {
-					s.friends[i].LastSeen = time.Now().Unix()
-					break
+	for _, f := range list {
+		wg.Add(1)
+		go func(f Friend) {
+			defer wg.Done()
+			start := time.Now()
+			resp, err := cli.Get(fmt.Sprintf("http://%s:8080/api/friend/ping", f.RadminIP))
+			var live FriendLiveStatus
+			live.Friend = f
+			var newDeviceID string
+			if err == nil && resp.StatusCode == http.StatusOK {
+				var pr FriendPingResponse
+				if derr := json.NewDecoder(resp.Body).Decode(&pr); derr == nil {
+					live.Online = true
+					live.RTTMs = time.Since(start).Milliseconds()
+					live.Version = pr.Version
+					live.RoomActive = pr.RoomActive
+					live.Hosting = pr.Hosting
+					live.GPU = pr.GPU
+					live.Resolution = pr.Resolution
+					live.HasPreview = pr.HasPreview
+					if pr.DeviceID != "" && pr.DeviceID != f.DeviceID {
+						newDeviceID = pr.DeviceID
+					}
+				}
+				_ = resp.Body.Close()
+			} else if resp != nil {
+				_ = resp.Body.Close()
+			}
+
+			s.mu.Lock()
+			if newDeviceID != "" {
+				for i := range s.friends {
+					if s.friends[i].ID == f.ID {
+						s.friends[i].DeviceID = newDeviceID
+						live.DeviceID = newDeviceID
+						_ = s.saveFriendsLocked()
+						break
+					}
 				}
 			}
-		}
-		s.mu.Unlock()
+			prev := s.friendLive[f.ID]
+			s.friendLive[f.ID] = live
+			localChanged := prev.Online != live.Online || prev.RoomActive != live.RoomActive || prev.Hosting != live.Hosting || prev.RTTMs != live.RTTMs || prev.Version != live.Version || prev.DeviceID != live.DeviceID
+			if live.Online {
+				for i := range s.friends {
+					if s.friends[i].ID == f.ID {
+						s.friends[i].LastSeen = time.Now().Unix()
+						break
+					}
+				}
+			}
+			s.mu.Unlock()
+
+			if localChanged {
+				resMu.Lock()
+				changed = true
+				resMu.Unlock()
+			}
+		}(f)
 	}
+	wg.Wait()
 
 	if changed {
-		s.emitEvent("app:friends", s.ListFriends())
+		s.emitFriends()
 	}
 }
 
@@ -429,6 +490,31 @@ func (s *WarpLinkService) GetFriendPreview(friendID string) string {
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw)
 }
 
+func remoteHostIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(remoteAddr)
+}
+
+func isWeakIP(ip string) bool {
+	ip = strings.TrimSpace(ip)
+	return ip == "" || ip == "127.0.0.1" || ip == "::1" || ip == "26.0.0.0" || strings.HasPrefix(ip, "169.254.")
+}
+
+func formatInviteWithHost(hostIP, code string) string {
+	code = strings.TrimSpace(code)
+	if strings.Contains(code, "#") {
+		return code
+	}
+	hostIP = strings.TrimSpace(hostIP)
+	if hostIP == "" || hostIP == "127.0.0.1" {
+		return code
+	}
+	return fmt.Sprintf("%s#%s", hostIP, code)
+}
+
 func (s *WarpLinkService) handleFriendInviteHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -443,6 +529,18 @@ func (s *WarpLinkService) handleFriendInviteHTTP(w http.ResponseWriter, r *http.
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid signature"})
 		return
+	}
+	// Backfill <remoteIP># if a legacy sender passed only the bare 6-digit room code.
+	if !strings.Contains(inv.InviteString, "#") {
+		rip := remoteHostIP(r.RemoteAddr)
+		if !isWeakIP(rip) {
+			inv.InviteString = formatInviteWithHost(rip, inv.InviteString)
+			if isWeakIP(inv.FromIP) {
+				inv.FromIP = rip
+			}
+		} else if !isWeakIP(inv.FromIP) {
+			inv.InviteString = formatInviteWithHost(inv.FromIP, inv.InviteString)
+		}
 	}
 	s.emitEvent("app:friend_invite", inv)
 	s.log("info", fmt.Sprintf("Инвайт от друга %s: %s", inv.FromName, inv.InviteString))
@@ -464,6 +562,11 @@ func (s *WarpLinkService) handleFriendKnockHTTP(w http.ResponseWriter, r *http.R
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid signature"})
 		return
+	}
+	// Prefer real HTTP peer IP when FromIP is weak or non-Radmin while RemoteAddr is 26.x.
+	rip := remoteHostIP(r.RemoteAddr)
+	if !isWeakIP(rip) && (isWeakIP(kn.FromIP) || (strings.HasPrefix(rip, "26.") && !strings.HasPrefix(kn.FromIP, "26."))) {
+		kn.FromIP = rip
 	}
 	s.mu.Lock()
 	s.pendingKnocks[kn.ID] = kn
@@ -506,7 +609,16 @@ func (s *WarpLinkService) InviteFriend(id string) error {
 			return err
 		}
 	}
-	return s.sendInviteToIP(f.RadminIP, code, preset)
+	if f.DeviceID != "" {
+		s.mu.Lock()
+		if s.invitedDeviceIDs == nil {
+			s.invitedDeviceIDs = make(map[string]protocol.PermissionPreset)
+		}
+		s.invitedDeviceIDs[f.DeviceID] = preset
+		s.mu.Unlock()
+	}
+	myIP, _ := detectRadminOrLANIP()
+	return s.sendInviteToIP(f.RadminIP, formatInviteWithHost(myIP, code), preset)
 }
 
 func (s *WarpLinkService) sendInviteToIP(targetIP, inviteStr string, preset protocol.PermissionPreset) error {
@@ -585,6 +697,8 @@ func (s *WarpLinkService) AcceptFriendKnock(knockID string, preset protocol.Perm
 	s.mu.Lock()
 	kn, ok := s.pendingKnocks[knockID]
 	delete(s.pendingKnocks, knockID)
+	active := s.roomActive
+	code := s.roomCode
 	s.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("запрос устарел")
@@ -592,11 +706,23 @@ func (s *WarpLinkService) AcceptFriendKnock(knockID string, preset protocol.Perm
 	if !preset.Valid() {
 		preset = protocol.PermCoopGamepad
 	}
-	code, err := s.CreateRoom(preset, s.cfg.HostAppName)
-	if err != nil {
-		return err
+	if !active || code == "" {
+		var err error
+		code, err = s.CreateRoom(preset, s.cfg.HostAppName)
+		if err != nil {
+			return err
+		}
 	}
-	return s.sendInviteToIP(kn.FromIP, code, preset)
+	if kn.FromDeviceID != "" {
+		s.mu.Lock()
+		if s.invitedDeviceIDs == nil {
+			s.invitedDeviceIDs = make(map[string]protocol.PermissionPreset)
+		}
+		s.invitedDeviceIDs[kn.FromDeviceID] = preset
+		s.mu.Unlock()
+	}
+	myIP, _ := detectRadminOrLANIP()
+	return s.sendInviteToIP(kn.FromIP, formatInviteWithHost(myIP, code), preset)
 }
 
 // RespondJoinRequest sends the host's approve/deny decision for a pending room join.
@@ -612,12 +738,19 @@ func (s *WarpLinkService) RespondJoinRequest(pendingID string, approved bool, pr
 		preset = req.Preset
 	}
 	if approved && trustFriend && req.ClientID != "" {
+		realIP := strings.TrimSpace(req.RemoteIP)
+		if hostOnly, _, err := net.SplitHostPort(realIP); err == nil && hostOnly != "" {
+			realIP = hostOnly
+		}
 		s.mu.Lock()
 		found := false
 		for i := range s.friends {
 			if s.friends[i].DeviceID == req.ClientID {
 				s.friends[i].Trusted = true
 				s.friends[i].DefaultPreset = preset
+				if !isWeakIP(realIP) {
+					s.friends[i].RadminIP = realIP
+				}
 				found = true
 				break
 			}
@@ -627,7 +760,7 @@ func (s *WarpLinkService) RespondJoinRequest(pendingID string, approved bool, pr
 				ID:            newShortID(),
 				DeviceID:      req.ClientID,
 				Name:          req.ClientName,
-				RadminIP:      "26.0.0.0",
+				RadminIP:      realIP,
 				Trusted:       true,
 				DefaultPreset: preset,
 				AddedAt:       time.Now().Unix(),
@@ -635,7 +768,10 @@ func (s *WarpLinkService) RespondJoinRequest(pendingID string, approved bool, pr
 		}
 		_ = s.saveFriendsLocked()
 		s.mu.Unlock()
-		s.emitEvent("app:friends", s.ListFriends())
+		s.emitFriends()
+		if !isWeakIP(realIP) {
+			go s.pingFriendsOnce()
+		}
 	}
 	return s.sendWS(protocol.TypeJoinDecision, protocol.JoinDecision{
 		PendingID: pendingID,
@@ -653,8 +789,12 @@ func (s *WarpLinkService) onPanicHotkey() {
 	for sid := range s.hostSessions {
 		sids = append(sids, sid)
 	}
+	inj := s.cursorInjector
 	s.mu.Unlock()
 
+	if inj != nil {
+		inj.ReleaseAll()
+	}
 	if len(sids) == 0 {
 		return
 	}
@@ -676,9 +816,11 @@ func (s *WarpLinkService) onPanicHotkey() {
 		}
 		s.mu.RUnlock()
 		_ = s.UpdateGuestPermissions(sid, protocol.GuestPermissions{
-			Gamepad:  keepPad,
-			Keyboard: false,
-			Mouse:    false,
+			Gamepad:            keepPad,
+			Keyboard:           false,
+			Mouse:              false,
+			VirtualCursor:      true,
+			VirtualCursorClick: false,
 		})
 	}
 	beepWarning(false)

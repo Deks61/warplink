@@ -57,6 +57,7 @@ func Run(env Environment) DoctorReport {
 		checkRadminNet(env),
 		checkFirewall(env),
 		checkZapret(env),
+		checkApolloService(env),
 		checkApolloPorts(env),
 		checkMoonlightINI(env),
 		checkDrivers(env),
@@ -82,6 +83,8 @@ func Fix(env Environment, id string) (DoctorReport, error) {
 		fixErr = fixFirewall(env)
 	case "zapret":
 		fixErr = fixZapret(env)
+	case "apollo_service":
+		fixErr = fixApolloService(env)
 	case "apollo_ports":
 		fixErr = fixApolloPorts(env)
 	case "moonlight_ini":

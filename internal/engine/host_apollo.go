@@ -478,6 +478,7 @@ type HostProcess struct {
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
+	doneCh  chan struct{}
 	running bool
 }
 
@@ -549,18 +550,23 @@ func (h *HostProcess) Start(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s failed: %w", h.engineName, err)
 	}
+	_ = AssignPIDToJob(cmd.Process.Pid)
 
+	done := make(chan struct{})
 	h.mu.Lock()
 	h.cmd = cmd
+	h.doneCh = done
 	h.running = true
 	h.mu.Unlock()
 
 	go func() {
 		_ = cmd.Wait()
+		close(done)
 		h.mu.Lock()
 		if h.cmd == cmd {
 			h.running = false
 			h.cmd = nil
+			h.doneCh = nil
 		}
 		h.mu.Unlock()
 	}()
@@ -583,7 +589,7 @@ func (h *HostProcess) OutputName() string {
 func (h *HostProcess) RestartWithOutput(ctx context.Context, outputName string) error {
 	h.Stop()
 	// Give OS a brief moment to release TCP/UDP ports.
-	time.Sleep(350 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	h.mu.Lock()
 	h.opts.OutputName = strings.TrimSpace(outputName)
 	h.mu.Unlock()
@@ -593,10 +599,26 @@ func (h *HostProcess) RestartWithOutput(ctx context.Context, outputName string) 
 func (h *HostProcess) Stop() {
 	h.mu.Lock()
 	cmd := h.cmd
+	done := h.doneCh
 	h.running = false
 	h.cmd = nil
+	h.doneCh = nil
 	h.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	// Ask Apollo to cleanly close any active app/virtual display (SudoVDA) before exit.
+	if h.api != nil {
+		cctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		_, _, _ = h.api.doJSON(cctx, http.MethodPost, "/api/apps/close", nil, nil)
+		cancel()
+	}
+	_ = cmd.Process.Kill()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 }

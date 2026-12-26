@@ -392,6 +392,7 @@ func (m *MoonlightRunner) startStreamInternal(ctx context.Context, displayID str
 	if err := cmd.Start(); err != nil {
 		return 0, nil, fmt.Errorf("failed to start Moonlight: %w", err)
 	}
+	_ = AssignPIDToJob(cmd.Process.Pid)
 	sw, sh := parseResolutionWH(opts.Preset.Resolution)
 	st := &ActiveMoonlightStream{
 		DisplayID:  displayID,

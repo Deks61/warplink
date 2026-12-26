@@ -92,3 +92,80 @@ func fixFirewall(env Environment) error {
 	}
 	return nil
 }
+
+func queryBackgroundApolloServices() []string {
+	var found []string
+	for _, svcName := range []string{"ApolloService", "SunshineService"} {
+		cmd := exec.Command("sc", "qc", svcName)
+		hideCmd(cmd)
+		qcOut, qcErr := cmd.CombinedOutput()
+		if qcErr != nil {
+			continue
+		}
+		qcText := strings.ToUpper(string(qcOut))
+		isAuto := strings.Contains(qcText, "AUTO_START")
+
+		qCmd := exec.Command("sc", "query", svcName)
+		hideCmd(qCmd)
+		qOut, _ := qCmd.CombinedOutput()
+		isRunning := strings.Contains(strings.ToUpper(string(qOut)), "RUNNING")
+
+		if isAuto || isRunning {
+			found = append(found, svcName)
+		}
+	}
+	return found
+}
+
+func checkApolloService(_ Environment) CheckItem {
+	found := queryBackgroundApolloServices()
+	if len(found) == 0 {
+		return CheckItem{
+			ID:     "apollo_service",
+			Title:  "Фоновая служба Apollo (иконка в трее)",
+			Status: StatusOK,
+			Detail: "Системные службы Apollo/Sunshine не висят в автозапуске — трей остаётся чистым.",
+		}
+	}
+	return CheckItem{
+		ID:         "apollo_service",
+		Title:      "Фоновая служба Apollo (иконка в трее)",
+		Status:     StatusWarn,
+		Detail:     fmt.Sprintf("Служба %s работает/в автозапуске 24/7 — она держит лишнюю иконку Apollo в трее и занимает порты.", strings.Join(found, ", ")),
+		CanAutoFix: true,
+		NeedsAdmin: true,
+		FixLabel:   "Отключить службу (UAC)",
+	}
+}
+
+func fixApolloService(_ Environment) error {
+	found := queryBackgroundApolloServices()
+	if len(found) == 0 {
+		return nil
+	}
+	var cmds []string
+	for _, svcName := range found {
+		cmds = append(cmds,
+			fmt.Sprintf(`sc stop %s >nul 2>&1`, svcName),
+			fmt.Sprintf(`sc config %s start= disabled >nul 2>&1`, svcName),
+		)
+	}
+	cmds = append(cmds, `taskkill /F /IM sunshinesvc.exe >nul 2>&1`)
+	script := strings.Join(cmds, " & ")
+
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, _ := windows.UTF16PtrFromString("cmd.exe")
+	params, _ := windows.UTF16PtrFromString("/c " + script)
+	ret, _, _ := procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(verb)),
+		uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(params)),
+		0,
+		0, // SW_HIDE
+	)
+	if ret <= 32 {
+		return fmt.Errorf("запрос прав администратора (UAC) отклонён (код %d)", ret)
+	}
+	return nil
+}

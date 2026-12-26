@@ -101,6 +101,7 @@ export const AppAPI = {
 
   // Friends & Approval
   listFriends: () => call<FriendLiveStatus[]>('ListFriends'),
+  refreshFriends: () => call<FriendLiveStatus[]>('RefreshFriends'),
   addOrUpdateFriend: (f: Partial<Friend>) => call<Friend>('AddOrUpdateFriend', f),
   deleteFriend: (id: string) => call<void>('DeleteFriend', id),
   inviteFriend: (id: string) => call<void>('InviteFriend', id),
@@ -149,7 +150,9 @@ export function onEvent<T>(event: string, cb: (data: T) => void): () => void {
   try {
     return Events.On(event, (ev) => {
       const raw = ev?.data;
-      const payload = Array.isArray(raw) ? raw[0] : raw;
+      // Wails v3 may wrap a single payload inside a 1-element array, or pass the object directly.
+      // Never unwrap multi-element arrays (which are real list payloads).
+      const payload = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
       cb(payload as T);
     });
   } catch {

@@ -53,8 +53,21 @@ export default function OverlayHUD() {
 
   const togglePerm = (sid: number, perms: GuestPermissions, key: keyof GuestPermissions) => {
     const next: GuestPermissions = { ...perms, [key]: !perms[key] };
-    if (key === 'mouse' && next.mouse) next.virtual_cursor = false;
-    if (key === 'virtual_cursor' && next.virtual_cursor) next.mouse = false;
+    if (key === 'mouse' && next.mouse) {
+      next.virtual_cursor = false;
+      next.virtual_cursor_click = false;
+    }
+    if (key === 'virtual_cursor_click' && next.virtual_cursor_click) {
+      next.virtual_cursor = true;
+      next.mouse = false;
+    }
+    if (key === 'virtual_cursor') {
+      if (next.virtual_cursor) {
+        next.mouse = false;
+      } else {
+        next.virtual_cursor_click = false;
+      }
+    }
     void AppAPI.updateGuestPermissions(sid, next);
   };
 
@@ -108,36 +121,39 @@ export default function OverlayHUD() {
                 <div key={g.session_id} className="flex items-center justify-between gap-2 bg-[#0E1014] rounded-lg px-2.5 py-1.5 border border-white/[0.08]">
                   <span className="text-[12.5px] font-medium text-white truncate">{g.client_name}</span>
                   <div className="flex items-center gap-1">
-                    {(['virtual_cursor', 'gamepad', 'keyboard', 'mouse'] as const).map((k) => {
+                    {(['virtual_cursor_click', 'gamepad', 'keyboard', 'mouse'] as const).map((k) => {
                       const Icon =
-                        k === 'virtual_cursor'
+                        k === 'virtual_cursor_click'
                           ? MousePointer2
                           : k === 'gamepad'
                           ? Gamepad2
                           : k === 'keyboard'
                           ? Keyboard
                           : Mouse;
-                      const on = Boolean(g.perms[k]);
+                      const on =
+                        k === 'virtual_cursor_click'
+                          ? Boolean(g.perms.virtual_cursor && g.perms.virtual_cursor_click && !g.perms.mouse)
+                          : Boolean(g.perms[k]);
                       return (
                         <button
                           key={k}
                           type="button"
                           onClick={() => togglePerm(g.session_id, g.perms, k)}
                           title={
-                            k === 'virtual_cursor'
-                              ? 'Виртуальный курсор'
+                            k === 'virtual_cursor_click'
+                              ? '2-й рабочий курсор (клики + скролл)'
                               : k === 'gamepad'
                               ? 'Геймпад'
                               : k === 'keyboard'
                               ? 'Клавиатура'
-                              : 'Реальная мышь'
+                              : 'Прямой захват мыши (3D-игры)'
                           }
                           style={
-                            k === 'virtual_cursor' && on
+                            k === 'virtual_cursor_click' && on
                               ? { borderColor: g.cursor_color || '#4C82FB', color: g.cursor_color || '#4C82FB', backgroundColor: `${g.cursor_color || '#4C82FB'}22` }
                               : undefined
                           }
-                          className={`perm-icon-btn !w-7 !h-7 ${on && k !== 'virtual_cursor' ? 'on' : on ? '' : 'off'}`}
+                          className={`perm-icon-btn !w-7 !h-7 ${on && k !== 'virtual_cursor_click' ? 'on' : on ? '' : 'off'}`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                         </button>

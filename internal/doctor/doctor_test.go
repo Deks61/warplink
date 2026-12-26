@@ -38,8 +38,8 @@ func TestDoctorChecksReadOnlyAndZapretFix(t *testing.T) {
 	}
 
 	rep := Run(env)
-	if rep.TotalCount != 7 {
-		t.Fatalf("expected 7 checks, got %d", rep.TotalCount)
+	if rep.TotalCount != 8 {
+		t.Fatalf("expected 8 checks, got %d", rep.TotalCount)
 	}
 	// Read-only Run must NOT modify zapret files.
 	raw, _ := os.ReadFile(ipsetFile)

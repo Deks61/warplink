@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.10.0".
-var AppVersion = "v0.10.0"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.11.0".
+var AppVersion = "v0.11.0"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.11.0",
+		Title:       "Два рабочих курсора, починка друзей и чистый выход без мусора в трее",
+		PublishedAt: "2026-12-26",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.11.0",
+		Notes: "- Настоящий 2-й рабочий курсор: на экране хоста два отдельных курсора — оба могут кликать (ЛКМ/ПКМ/СКМ), крутить колесо и перетаскивать окна без борьбы за мышь\n" +
+			"- Приоритет хоста через WH_MOUSE_LL, Smart Drag Lock, дедупликация EventID и поддержка PerMonitorV2 DPI\n" +
+			"- Полностью починена система друзей: мгновенные обновления онлайна, тост входа в сеть, параллельный пинг раз в 4 сек, фикс инвайтов/стуков (<IP>#код) и реальный IP при сохранении доверенного друга\n" +
+			"- Чистый выход без мусора в трее: закрытие по крестику завершает WarpLink, Apollo и Moonlight (Win32 Job Object + Single-Instance Mutex + отключение системной службы ApolloService в Doctor)",
+	},
 	{
 		Version:     "v0.10.0",
 		Title:       "Виртуальный курсор гостя + Мультимониторная трансляция",

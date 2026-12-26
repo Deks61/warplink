@@ -243,6 +243,12 @@ export function SettingsView({
             checked={draft.stream.hdr}
             onChange={(v) => updateStream('hdr', v)}
           />
+          <ToggleRow
+            label="Сворачивать в трей при закрытии"
+            desc="Если выключено — крестик полностью закрывает WarpLink, Apollo и Moonlight"
+            checked={Boolean(draft.minimize_to_tray)}
+            onChange={(v) => setDraft({ ...draft, minimize_to_tray: v })}
+          />
         </div>
       </div>
 

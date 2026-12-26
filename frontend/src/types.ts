@@ -17,6 +17,7 @@ export interface GuestPermissions {
   keyboard: boolean;
   mouse: boolean;
   virtual_cursor: boolean;
+  virtual_cursor_click: boolean;
 }
 
 export interface EchoCancelStatus {
@@ -114,6 +115,7 @@ export interface SettingsDTO {
   prefer_relay: boolean;
   echo_cancel_discord: boolean;
   share_preview: boolean;
+  minimize_to_tray: boolean;
   overlay_hotkey?: string;
   stream: StreamPreset;
 }

@@ -142,17 +142,34 @@ export function Sidebar({
             const perms: GuestPermissions = g.perms || {
               gamepad: g.preset !== 'view_only',
               keyboard: g.preset === 'full_control',
-              mouse: g.preset === 'full_control',
-              virtual_cursor: g.preset !== 'full_control',
+              mouse: false,
+              virtual_cursor: true,
+              virtual_cursor_click: g.preset === 'full_control',
             };
             const toggle = (k: keyof GuestPermissions) => {
               const next: GuestPermissions = { ...perms, [k]: !perms[k] };
-              // Mutual exclusion: enabling real mouse turns off virtual cursor and vice versa.
-              if (k === 'mouse' && next.mouse) next.virtual_cursor = false;
-              if (k === 'virtual_cursor' && next.virtual_cursor) next.mouse = false;
+              // Mutual exclusion: direct FPS mouse capture disables dual virtual cursor and vice versa.
+              if (k === 'mouse' && next.mouse) {
+                next.virtual_cursor = false;
+                next.virtual_cursor_click = false;
+              }
+              if (k === 'virtual_cursor_click') {
+                if (next.virtual_cursor_click) {
+                  next.virtual_cursor = true;
+                  next.mouse = false;
+                }
+              }
+              if (k === 'virtual_cursor') {
+                if (next.virtual_cursor) {
+                  next.mouse = false;
+                } else {
+                  next.virtual_cursor_click = false;
+                }
+              }
               onUpdateGuestPerms(g.session_id, next);
             };
             const cursorHex = g.cursor_color || '#4C82FB';
+            const dualCursorActive = perms.virtual_cursor && perms.virtual_cursor_click && !perms.mouse;
             return (
               <div
                 key={g.session_id}
@@ -192,11 +209,13 @@ export function Sidebar({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => toggle('virtual_cursor')}
-                      title={`Виртуальный курсор (указка + рисование, вашу мышь не трогает): ${perms.virtual_cursor ? 'вкл' : 'выкл'}`}
+                      onClick={() => toggle('virtual_cursor_click')}
+                      title={`2-й рабочий курсор (клики, скролл и перетаскивание — твой курсор свободен): ${dualCursorActive ? 'вкл' : perms.virtual_cursor ? 'только указка' : 'выкл'}`}
                       style={
-                        perms.virtual_cursor
-                          ? { borderColor: cursorHex, color: cursorHex, backgroundColor: `${cursorHex}22` }
+                        dualCursorActive
+                          ? { borderColor: cursorHex, color: cursorHex, backgroundColor: `${cursorHex}26` }
+                          : perms.virtual_cursor
+                          ? { borderColor: `${cursorHex}66`, color: `${cursorHex}AA`, backgroundColor: 'transparent' }
                           : undefined
                       }
                       className={`perm-icon-btn ${perms.virtual_cursor ? '' : 'off'}`}
@@ -225,7 +244,7 @@ export function Sidebar({
                       type="button"
                       disabled={!g.can_edit_perms}
                       onClick={() => toggle('mouse')}
-                      title={`Реальная мышь (управляет вашим курсором): ${perms.mouse ? 'разрешена' : 'выключена'}`}
+                      title={`Прямой захват мыши (для 3D-игр / FPS, двигает твой курсор): ${perms.mouse ? 'вкл' : 'выкл'}`}
                       className={`perm-icon-btn ${perms.mouse ? 'on' : 'off'}`}
                     >
                       <Mouse className="w-4 h-4" />

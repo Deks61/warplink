@@ -18,3 +18,16 @@ func checkFirewall(_ Environment) CheckItem {
 func fixFirewall(_ Environment) error {
 	return fmt.Errorf("не поддерживается на этой ОС")
 }
+
+func checkApolloService(_ Environment) CheckItem {
+	return CheckItem{
+		ID:     "apollo_service",
+		Title:  "Фоновая служба Apollo",
+		Status: StatusOK,
+		Detail: "Неприменимо на этой ОС.",
+	}
+}
+
+func fixApolloService(_ Environment) error {
+	return fmt.Errorf("не поддерживается на этой ОС")
+}

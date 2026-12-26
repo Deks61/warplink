@@ -72,6 +72,7 @@ const PREVIEW_SNAPSHOT: AppSnapshot = {
     prefer_relay: false,
     echo_cancel_discord: true,
     share_preview: true,
+    minimize_to_tray: false,
     overlay_hotkey: 'ctrl+shift+o',
     stream: {
       resolution: '1920x1080',
@@ -116,6 +117,8 @@ export default function App() {
   const [changelogOpen, setChangelogOpen] = useState(false);
 
   const [friends, setFriends] = useState<FriendLiveStatus[]>([]);
+  const friendsHydratedRef = useRef(false);
+  const onlineFriendsRef = useRef<Set<string>>(new Set());
   const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(null);
   const [joinReq, setJoinReq] = useState<JoinRequest | null>(null);
   const [friendInvite, setFriendInvite] = useState<FriendInvitePayload | null>(null);
@@ -143,6 +146,28 @@ export default function App() {
     }, kind === 'err' ? 5500 : 3500);
   };
 
+  const applyFriendsList = (raw: unknown) => {
+    const list = Array.isArray(raw)
+      ? (raw as FriendLiveStatus[])
+      : raw && typeof raw === 'object' && Array.isArray((raw as { friends?: unknown }).friends)
+      ? ((raw as { friends: FriendLiveStatus[] }).friends)
+      : null;
+    if (!list) return;
+
+    const nextOnline = new Set<string>();
+    for (const f of list) {
+      if (f.online) {
+        nextOnline.add(f.id);
+        if (friendsHydratedRef.current && !onlineFriendsRef.current.has(f.id)) {
+          notify(`${f.name} в сети`, 'ok');
+        }
+      }
+    }
+    friendsHydratedRef.current = true;
+    onlineFriendsRef.current = nextOnline;
+    setFriends(list);
+  };
+
   useEffect(() => {
     if (!hasWailsRuntime()) return;
 
@@ -159,7 +184,7 @@ export default function App() {
       .catch(() => {});
 
     AppAPI.listFriends()
-      .then((list) => setFriends(Array.isArray(list) ? list : []))
+      .then((list) => applyFriendsList(list))
       .catch(() => {});
 
     AppAPI.checkUpdate()
@@ -192,8 +217,8 @@ export default function App() {
         setChatMessages([]);
         setUnreadChat(0);
       }),
-      onEvent<FriendLiveStatus[]>('app:friends', (list) => {
-        if (Array.isArray(list)) setFriends(list);
+      onEvent<FriendLiveStatus[] | { friends: FriendLiveStatus[] }>('app:friends', (payload) => {
+        applyFriendsList(payload);
       }),
       onEvent<JoinRequest>('app:join_request', (jr) => {
         if (jr) setJoinReq(jr);
@@ -228,6 +253,12 @@ export default function App() {
 
     return () => offs.forEach((off) => off());
   }, []);
+
+  useEffect(() => {
+    if (tab === 'friends' && hasWailsRuntime()) {
+      AppAPI.refreshFriends().then((list) => applyFriendsList(list)).catch(() => {});
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (chatOpen) {
@@ -484,14 +515,19 @@ export default function App() {
                         onSaveFriend={async (f: Partial<Friend>) => {
                           await runAction('friend-add', async () => {
                             await AppAPI.addOrUpdateFriend(f);
-                            setFriends(await AppAPI.listFriends());
+                            applyFriendsList(await AppAPI.listFriends());
                           }, 'Список друзей обновлён');
                         }}
                         onDeleteFriend={(id) =>
                           void runAction(`del-${id}`, async () => {
                             await AppAPI.deleteFriend(id);
-                            setFriends(await AppAPI.listFriends());
+                            applyFriendsList(await AppAPI.listFriends());
                           }, 'Друг удалён')
+                        }
+                        onRefreshFriends={() =>
+                          void runAction('friend-refresh', async () => {
+                            applyFriendsList(await AppAPI.refreshFriends());
+                          }, 'Статус друзей обновлён')
                         }
                         onInvite={(id) =>
                           void runAction(`inv-${id}`, () => AppAPI.inviteFriend(id), 'Приглашение отправлено')

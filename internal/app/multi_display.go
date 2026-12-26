@@ -36,15 +36,23 @@ func displaysToMeta(ds []engine.DisplayInfo) []protocol.DisplayMeta {
 	return out
 }
 
-// normalizeGuestPerms enforces mutual exclusion between real mouse control and virtual cursor.
-// Both may be false (no pointer), but never both true simultaneously.
+// normalizeGuestPerms enforces mutual exclusion between real direct mouse capture
+// (used for FPS/3D games) and the dual virtual working cursor (overlay + SendInput).
 func normalizeGuestPerms(prev, next protocol.GuestPermissions) protocol.GuestPermissions {
 	if !prev.Mouse && next.Mouse {
 		next.VirtualCursor = false
-	} else if !prev.VirtualCursor && next.VirtualCursor {
+		next.VirtualCursorClick = false
+	} else if (!prev.VirtualCursor && next.VirtualCursor) || (!prev.VirtualCursorClick && next.VirtualCursorClick) {
 		next.Mouse = false
-	} else if next.Mouse && next.VirtualCursor {
+		if next.VirtualCursorClick {
+			next.VirtualCursor = true
+		}
+	} else if next.Mouse && (next.VirtualCursor || next.VirtualCursorClick) {
 		next.VirtualCursor = false
+		next.VirtualCursorClick = false
+	}
+	if !next.VirtualCursor {
+		next.VirtualCursorClick = false
 	}
 	return next
 }
@@ -56,6 +64,15 @@ func (s *WarpLinkService) ensureCursorOverlay() *cursor.OverlayManager {
 		s.cursorOverlay = cursor.NewOverlayManager()
 	}
 	return s.cursorOverlay
+}
+
+func (s *WarpLinkService) ensureCursorInjector() *cursor.InputInjector {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cursorInjector == nil {
+		s.cursorInjector = cursor.NewInputInjector()
+	}
+	return s.cursorInjector
 }
 
 func (s *WarpLinkService) ensureCursorTracker(cs *clientSession) *cursor.Tracker {
@@ -114,6 +131,7 @@ func (s *WarpLinkService) startHostCursorUDP(hs *hostSession) {
 	s.mu.Unlock()
 
 	om := s.ensureCursorOverlay()
+	inj := s.ensureCursorInjector()
 	go func() {
 		buf := make([]byte, 128)
 		for {
@@ -131,17 +149,37 @@ func (s *WarpLinkService) startHostCursorUDP(hs *hostSession) {
 				s.mu.RUnlock()
 				return
 			}
-			allow := cur.perms.VirtualCursor && !cur.perms.Mouse
+			allowOverlay := cur.perms.VirtualCursor && !cur.perms.Mouse
+			allowInject := allowOverlay && cur.perms.VirtualCursorClick
 			name := cur.clientName
 			color := cur.cursorColor
 			s.mu.RUnlock()
 
-			if !allow {
+			if !allowOverlay {
 				om.RemoveGuest(fmt.Sprintf("%d", hs.id))
+				inj.ReleaseSession(hs.id)
 				continue
 			}
 			displays := engine.ListDisplays()
 			om.UpdateGuest(fmt.Sprintf("%d", hs.id), name, color, pkt, displays)
+			if allowInject {
+				var target engine.DisplayInfo
+				for _, d := range displays {
+					if d.Index == int(pkt.DisplayIdx) {
+						target = d
+						break
+					}
+				}
+				if target.Width <= 0 && len(displays) > 0 {
+					target = displays[0]
+				}
+				if target.Width > 0 {
+					ax, ay := cursor.ProjectToDesktop(pkt.NX, pkt.NY, target)
+					inj.HandlePacket(hs.id, ax, ay, pkt)
+				}
+			} else {
+				inj.ReleaseSession(hs.id)
+			}
 		}
 	}()
 }
@@ -154,11 +192,12 @@ func (s *WarpLinkService) pushCursorStateToGuest(sessionID uint32) {
 		return
 	}
 	msg := protocol.CursorStateMsg{
-		SessionID: sessionID,
-		Enabled:   hs.perms.VirtualCursor && !hs.perms.Mouse,
-		RealMouse: hs.perms.Mouse,
-		ColorHex:  hs.cursorColor,
-		GuestName: hs.clientName,
+		SessionID:   sessionID,
+		Enabled:     hs.perms.VirtualCursor && !hs.perms.Mouse,
+		Interactive: hs.perms.VirtualCursor && hs.perms.VirtualCursorClick && !hs.perms.Mouse,
+		RealMouse:   hs.perms.Mouse,
+		ColorHex:    hs.cursorColor,
+		GuestName:   hs.clientName,
 	}
 	s.mu.RUnlock()
 
@@ -575,6 +614,7 @@ func (s *WarpLinkService) handleIncomingCursorState(msg protocol.CursorStateMsg)
 	}
 	if tr := s.ensureCursorTracker(cs); tr != nil {
 		tr.SetEnabled(msg.Enabled && !msg.RealMouse)
+		tr.SetInteractive(msg.Interactive && msg.Enabled && !msg.RealMouse)
 	}
 	s.emitSnapshot()
 }
@@ -611,10 +651,12 @@ func (s *WarpLinkService) startClientCursorUDP(cs *clientSession) {
 	}
 	cs.cursorConn = conn
 	enabled := s.cursorState.Enabled && !s.cursorState.RealMouse
+	interactive := s.cursorState.Interactive && enabled
 	s.mu.Unlock()
 
 	tr := s.ensureCursorTracker(cs)
 	tr.SetEnabled(enabled)
+	tr.SetInteractive(interactive)
 }
 
 func (s *WarpLinkService) pairStreamIfNeeded(ctx context.Context, cs *clientSession, localIP string, basePort int, label string) error {
@@ -877,9 +919,13 @@ func (s *WarpLinkService) closeHostSessionResources(hs *hostSession) {
 	}
 	s.mu.RLock()
 	om := s.cursorOverlay
+	inj := s.cursorInjector
 	s.mu.RUnlock()
 	if om != nil {
 		om.RemoveGuest(fmt.Sprintf("%d", hs.id))
+	}
+	if inj != nil {
+		inj.ReleaseSession(hs.id)
 	}
 }
 

@@ -55,6 +55,7 @@ type Config struct {
 	EchoCancelConfigured   bool         `json:"echo_cancel_configured"`
 	SharePreview           bool         `json:"share_preview"`
 	SharePreviewConfigured bool         `json:"share_preview_configured"`
+	MinimizeToTray         bool         `json:"minimize_to_tray"`
 	OverlayHotkey          string       `json:"overlay_hotkey,omitempty"`
 	Stream                 StreamPreset `json:"stream"`
 	ApolloAdminUser string       `json:"apollo_admin_user"`
