@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Clipboard, Download, FileArchive, Send, Upload, X } from 'lucide-react';
 import type { FileOffer, TransferProgress } from '../../types';
+import { SPRING_GENTLE, SPRING_MODAL, SPRING_TACTILE } from '../fx';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface P2PPanelProps {
@@ -39,12 +40,19 @@ export function P2PPanel({
     setFilePath('');
   };
 
-  if (!active && !incomingOffer && !transfer) {
-    return null;
-  }
+  const visible = active || Boolean(incomingOffer) || Boolean(transfer);
 
   return (
-    <div className="panel-card rounded-2xl p-5 space-y-3.5">
+    <AnimatePresence initial={false}>
+      {visible && (
+        <motion.div
+          key="p2p-panel"
+          initial={{ opacity: 0, y: -10, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.985 }}
+          transition={SPRING_MODAL}
+          className="panel-card rounded-2xl p-5 space-y-3.5"
+        >
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           <FileArchive className="w-4 h-4 text-[#4C82FB]" />
@@ -68,7 +76,9 @@ export function P2PPanel({
       </div>
 
       {active && (
-        <div
+        <motion.div
+          animate={{ scale: dragging ? 1.01 : 1 }}
+          transition={SPRING_TACTILE}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -104,7 +114,7 @@ export function P2PPanel({
             <Send className="w-3.5 h-3.5" />
             Отправить
           </button>
-        </div>
+        </motion.div>
       )}
 
       <AnimatePresence>
@@ -161,16 +171,24 @@ export function P2PPanel({
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-150 ${
-                  transfer.status === 'error' ? 'bg-[#E5484D]' : 'bg-[#4C82FB]'
+              <motion.div
+                className={`h-full w-full rounded-full origin-left ${
+                  transfer.status === 'error'
+                    ? 'bg-[#E5484D]'
+                    : transfer.status === 'done'
+                    ? 'bg-[#46C46E]'
+                    : 'bg-[#4C82FB] wl-shimmer-bar'
                 }`}
-                style={{ width: `${Math.max(3, Math.min(100, transfer.percent))}%` }}
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: Math.max(0.03, Math.min(1, transfer.percent / 100)) }}
+                transition={SPRING_GENTLE}
               />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

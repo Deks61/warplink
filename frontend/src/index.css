@@ -36,16 +36,144 @@
 
 /* Calm elevated desktop cards (Parsec + Discord + NVIDIA App) */
 .pc-card {
+  position: relative;
   background: #181b22;
   border: 1px solid rgba(255, 255, 255, 0.075);
   box-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  transition: transform 160ms cubic-bezier(0.25, 1, 0.5, 1), border-color 160ms ease, box-shadow 160ms ease;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 200ms ease;
+}
+
+.pc-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, 0.065),
+    transparent 60%
+  );
+  transition: opacity 220ms ease;
 }
 
 .pc-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.16);
   box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.pc-card:hover::before {
+  opacity: 1;
+}
+
+.pc-card-img {
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease;
+  will-change: transform;
+}
+
+.pc-card:hover .pc-card-img {
+  transform: scale(1.03);
+}
+
+@keyframes wl-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.35;
+  }
+  55% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.wl-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.wl-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+  animation: wl-sheen 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes wl-pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.wl-pulse-ring {
+  position: relative;
+}
+
+.wl-pulse-ring::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: inherit;
+  animation: wl-pulse-ring 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes wl-shimmer-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.wl-shimmer-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.wl-shimmer-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: wl-shimmer-bar 1.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-card,
+  .pc-card:hover,
+  .pc-card-img,
+  .pc-card:hover .pc-card-img {
+    transform: none !important;
+    transition: none !important;
+  }
+  .pc-card::before,
+  .wl-sheen::after,
+  .wl-pulse-ring::after,
+  .wl-shimmer-bar::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
 }
 
 .panel-card {

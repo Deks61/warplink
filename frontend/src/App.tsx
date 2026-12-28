@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react';
 import {
   ArrowUpCircle,
   Bot,
@@ -29,7 +29,14 @@ import type {
   TransferProgress,
   UpdateInfo,
 } from './types';
-import { SplashScreen, WarpLinkLogo } from './components/fx';
+import {
+  SPRING_GENTLE,
+  SPRING_MODAL,
+  SPRING_SNAPPY,
+  SPRING_TACTILE,
+  SplashScreen,
+  WarpLinkLogo,
+} from './components/fx';
 import { Sidebar, type NavTab } from './components/layout/Sidebar';
 import { Avatar, P2PPanel, ToastStack, type ToastItem } from './components/ui';
 import { ApprovalModal } from './modals/ApprovalModal';
@@ -94,11 +101,25 @@ const PREVIEW_SNAPSHOT: AppSnapshot = {
   remote_guest_can_switch: false,
 };
 
+const TAB_ORDER: NavTab[] = ['computers', 'friends', 'doctor', 'settings'];
+
 export default function App() {
   const [snap, setSnap] = useState<AppSnapshot | null>(hasWailsRuntime() ? null : PREVIEW_SNAPSHOT);
   const [draft, setDraft] = useState<SettingsDTO | null>(hasWailsRuntime() ? null : PREVIEW_SNAPSHOT.settings);
   const [tab, setTab] = useState<NavTab>('computers');
+  const prevTabRef = useRef<NavTab>('computers');
+  const [tabDir, setTabDir] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
+
+  const selectTab = (next: NavTab) => {
+    const prevIdx = TAB_ORDER.indexOf(prevTabRef.current);
+    const nextIdx = TAB_ORDER.indexOf(next);
+    if (prevIdx !== nextIdx) {
+      setTabDir(nextIdx > prevIdx ? 1 : -1);
+      prevTabRef.current = next;
+    }
+    setTab(next);
+  };
 
   const [joinModalOpen, setJoinModalOpen] = useState(false);
   const [joinInput, setJoinInput] = useState('');
@@ -326,100 +347,130 @@ export default function App() {
     }
   };
 
-  const currentVersion = updateInfo?.current_version || 'v0.12.2';
+  const currentVersion = updateInfo?.current_version || 'v0.12.3';
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="h-screen w-screen bg-[#0E1014] text-ink flex flex-col overflow-hidden select-none">
-        {/* Minimal Native Titlebar (40px) */}
-        <header className="wails-drag h-10 shrink-0 px-4 border-b border-white/[0.06] bg-[#0E1014] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <motion.div layoutId="warplink-brand-logo" className="shrink-0">
-              <WarpLinkLogo size={22} />
-            </motion.div>
-            <span className="text-[14px] font-semibold tracking-tight text-ink">WarpLink</span>
-            <button
-              type="button"
-              onClick={() => setChangelogOpen(true)}
-              title="Список изменений"
-              className="wails-no-drag text-[12px] text-[#7D8596] hover:text-ink px-1.5 py-0.5 rounded hover:bg-white/[0.06] transition-colors"
-            >
-              {currentVersion}
-            </button>
-          </div>
-
-          <div className="wails-no-drag flex items-center gap-1.5 shrink-0">
-            {updateInfo?.available ? (
-              <button
-                type="button"
-                disabled={updating}
-                onClick={() => void handleApplyUpdate()}
-                className="btn-primary h-7 px-2.5 rounded-md text-[12px] font-semibold flex items-center gap-1.5"
-              >
-                <ArrowUpCircle className="w-3.5 h-3.5" />
-                {updating ? 'Обновляю...' : `Обновить до ${updateInfo.latest_version}`}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={checkingUpdate}
-                onClick={() => void handleCheckUpdate()}
-                title="Проверить обновления на GitHub"
-                className="h-7 px-2.5 rounded-md text-[12.5px] text-mute hover:text-white hover:bg-white/[0.07] flex items-center gap-1.5 transition-colors disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                <span>{checkingUpdate ? 'Проверяю...' : 'Обновить'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setChatOpen((v) => !v)}
-              className={`h-7 px-2.5 rounded-md text-[13px] flex items-center gap-1.5 transition-colors relative ${
-                chatOpen
-                  ? 'bg-white/[0.1] text-white'
-                  : 'text-mute hover:text-white hover:bg-white/[0.07]'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4" />
-              <span>Чат</span>
-              {unreadChat > 0 && !chatOpen && (
-                <span className="w-2 h-2 rounded-full bg-[#4C82FB]" />
+      <LayoutGroup>
+        <div className="h-screen w-screen bg-[#0E1014] text-ink flex flex-col overflow-hidden select-none">
+          {/* Minimal Native Titlebar (40px) */}
+          <header className="wails-drag h-10 shrink-0 px-4 border-b border-white/[0.06] bg-[#0E1014] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {showSplash ? (
+                <div className="w-[22px] h-[22px] shrink-0" aria-hidden />
+              ) : (
+                <motion.div
+                  layoutId="warplink-brand-logo"
+                  transition={SPRING_GENTLE}
+                  className="shrink-0"
+                >
+                  <WarpLinkLogo size={22} />
+                </motion.div>
               )}
-            </button>
+              <span className="text-[14px] font-semibold tracking-tight text-ink">WarpLink</span>
+              <button
+                type="button"
+                onClick={() => setChangelogOpen(true)}
+                title="Список изменений"
+                className="wails-no-drag text-[12px] text-[#7D8596] hover:text-ink px-1.5 py-0.5 rounded hover:bg-white/[0.06] transition-colors"
+              >
+                {currentVersion}
+              </button>
+            </div>
 
-            <div className="w-px h-4 bg-white/[0.08] mx-1" />
+            <div className="wails-no-drag flex items-center gap-1.5 shrink-0">
+              {updateInfo?.available ? (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={SPRING_TACTILE}
+                  disabled={updating}
+                  onClick={() => void handleApplyUpdate()}
+                  className="btn-primary wl-sheen h-7 px-2.5 rounded-md text-[12px] font-semibold flex items-center gap-1.5"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  {updating ? 'Обновляю...' : `Обновить до ${updateInfo.latest_version}`}
+                </motion.button>
+              ) : (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  transition={SPRING_TACTILE}
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdate()}
+                  title="Проверить обновления на GitHub"
+                  className="h-7 px-2.5 rounded-md text-[12.5px] text-mute hover:text-white hover:bg-white/[0.07] flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingUpdate ? 'Проверяю...' : 'Обновить'}</span>
+                </motion.button>
+              )}
 
-            <button
-              type="button"
-              onClick={WindowControls.minimize}
-              className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-white/[0.07] transition-colors"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={WindowControls.toggleMaximize}
-              className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-white/[0.07] transition-colors"
-            >
-              <Square className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={WindowControls.close}
-              className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-[#E5484D] transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </header>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                transition={SPRING_TACTILE}
+                onClick={() => setChatOpen((v) => !v)}
+                className={`h-7 px-2.5 rounded-md text-[13px] flex items-center gap-1.5 transition-colors relative ${
+                  chatOpen
+                    ? 'bg-white/[0.1] text-white'
+                    : 'text-mute hover:text-white hover:bg-white/[0.07]'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>Чат</span>
+                <AnimatePresence>
+                  {unreadChat > 0 && !chatOpen && (
+                    <motion.span
+                      key="unread-dot"
+                      initial={{ scale: 0, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0, opacity: 0 }}
+                      transition={SPRING_TACTILE}
+                      className="w-2 h-2 rounded-full bg-[#4C82FB] wl-pulse-ring"
+                    />
+                  )}
+                </AnimatePresence>
+              </motion.button>
+
+              <div className="w-px h-4 bg-white/[0.08] mx-1" />
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                transition={SPRING_TACTILE}
+                onClick={WindowControls.minimize}
+                className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-white/[0.07] transition-colors"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                transition={SPRING_TACTILE}
+                onClick={WindowControls.toggleMaximize}
+                className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-white/[0.07] transition-colors"
+              >
+                <Square className="w-3 h-3" />
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                transition={SPRING_TACTILE}
+                onClick={WindowControls.close}
+                className="w-8 h-7 rounded-md flex items-center justify-center text-[#8B92A3] hover:text-white hover:bg-[#E5484D] transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </motion.button>
+            </div>
+          </header>
 
         {/* Main Split-Pane Body */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {snap && (
             <Sidebar
               tab={tab}
-              onSelect={setTab}
+              onSelect={selectTab}
               snap={snap}
               friends={friends}
               onInviteFriend={(id) =>
@@ -488,13 +539,13 @@ export default function App() {
 
               {/* Routed Views */}
               {snap && (
-                <AnimatePresence mode="wait">
+                <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={tab}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.14, ease: [0.25, 1, 0.5, 1] }}
+                    initial={{ opacity: 0, y: tabDir * 14, scale: 0.992 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -tabDir * 10, scale: 0.995 }}
+                    transition={SPRING_SNAPPY}
                   >
                     {tab === 'computers' && (
                       <CoopView
@@ -628,6 +679,7 @@ export default function App() {
                           )
                         }
                         onToggleLogs={() => setShowLogs((v) => !v)}
+                        onReplaySplash={() => setShowSplash(true)}
                         onInstallMoonlight={() =>
                           void runAction('moonlight', async () => {
                             await AppAPI.installMoonlight();
@@ -658,7 +710,7 @@ export default function App() {
                 initial={{ width: 0, opacity: 0 }}
                 animate={{ width: 300, opacity: 1 }}
                 exit={{ width: 0, opacity: 0 }}
-                transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
+                transition={SPRING_MODAL}
                 className="shrink-0 bg-[#101217] border-l border-white/[0.06] flex flex-col overflow-hidden"
               >
                 <div className="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between">
@@ -689,7 +741,13 @@ export default function App() {
                     </div>
                   ) : (
                     chatMessages.map((m) => (
-                      <div key={m.id} className="flex gap-2.5">
+                      <motion.div
+                        key={m.id}
+                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={SPRING_TACTILE}
+                        className="flex gap-2.5"
+                      >
                         {m.is_ai ? (
                           <div className="w-8 h-8 rounded-full bg-[#4C82FB]/20 text-[#8AB4FF] flex items-center justify-center shrink-0">
                             <Bot className="w-4 h-4" />
@@ -710,7 +768,7 @@ export default function App() {
                             {m.text}
                           </div>
                         </div>
-                      </div>
+                      </motion.div>
                     ))
                   )}
                   <div ref={chatEndRef} />
@@ -832,10 +890,18 @@ export default function App() {
           onDismissKnock={() => setFriendKnock(null)}
         />
 
-        {showSplash && (
-          <SplashScreen ready={snap !== null} onComplete={() => setShowSplash(false)} />
-        )}
+        <AnimatePresence>
+          {showSplash && (
+            <SplashScreen
+              key="warplink-splash"
+              ready={snap !== null}
+              version={currentVersion}
+              onDismiss={() => setShowSplash(false)}
+            />
+          )}
+        </AnimatePresence>
       </div>
+      </LayoutGroup>
     </MotionConfig>
   );
 }

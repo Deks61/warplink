@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BellRing, Eye, Gamepad2, Send, Shield, ShieldCheck, X } from 'lucide-react';
 import type { FriendInvitePayload, FriendKnockPayload, JoinRequest, PermissionPreset } from '../types';
+import { SPRING_MODAL } from '../components/fx';
 
 interface ApprovalModalProps {
   joinReq: JoinRequest | null;
@@ -37,18 +38,23 @@ export function ApprovalModal({
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-5"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            initial={{ opacity: 0, scale: 0.94, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={SPRING_MODAL}
             className="w-full max-w-md rounded-2xl bg-[#181B22] border border-white/10 shadow-2xl p-6 space-y-5"
           >
             {joinReq && (
               <>
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#4C82FB]/15 text-[#4C82FB] flex items-center justify-center shrink-0">
+                  <motion.div
+                    initial={{ rotate: 0 }}
+                    animate={{ rotate: [0, -10, 10, -5, 5, 0] }}
+                    transition={{ duration: 0.55, delay: 0.08 }}
+                    className="w-11 h-11 rounded-xl bg-[#4C82FB]/15 text-[#4C82FB] flex items-center justify-center shrink-0"
+                  >
                     <Shield className="w-5 h-5" />
-                  </div>
+                  </motion.div>
                   <div>
                     <div className="text-[16px] font-semibold text-white">Запрос на подключение</div>
                     <div className="text-[13.5px] text-mute mt-0.5">
@@ -108,9 +114,14 @@ export function ApprovalModal({
             {!joinReq && friendInvite && (
               <>
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#3BA55D]/15 text-[#46C46E] flex items-center justify-center shrink-0">
+                  <motion.div
+                    initial={{ rotate: 0 }}
+                    animate={{ rotate: [0, -10, 10, -5, 5, 0] }}
+                    transition={{ duration: 0.55, delay: 0.08 }}
+                    className="w-11 h-11 rounded-xl bg-[#3BA55D]/15 text-[#46C46E] flex items-center justify-center shrink-0"
+                  >
                     <Send className="w-5 h-5" />
-                  </div>
+                  </motion.div>
                   <div>
                     <div className="text-[16px] font-semibold text-white">Приглашение от друга</div>
                     <div className="text-[13.5px] text-mute mt-0.5">
@@ -140,9 +151,14 @@ export function ApprovalModal({
             {!joinReq && !friendInvite && friendKnock && (
               <>
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#4C82FB]/15 text-[#4C82FB] flex items-center justify-center shrink-0">
+                  <motion.div
+                    initial={{ rotate: 0 }}
+                    animate={{ rotate: [0, -10, 10, -5, 5, 0] }}
+                    transition={{ duration: 0.55, delay: 0.08 }}
+                    className="w-11 h-11 rounded-xl bg-[#4C82FB]/15 text-[#4C82FB] flex items-center justify-center shrink-0"
+                  >
                     <BellRing className="w-5 h-5" />
-                  </div>
+                  </motion.div>
                   <div>
                     <div className="text-[16px] font-semibold text-white">Друг стучится</div>
                     <div className="text-[13.5px] text-mute mt-0.5">

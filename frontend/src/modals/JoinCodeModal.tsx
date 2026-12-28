@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ClipboardPaste, X } from 'lucide-react';
+import { SPRING_MODAL } from '../components/fx';
 
 interface JoinCodeModalProps {
   open: boolean;
@@ -41,10 +42,10 @@ export function JoinCodeModal({
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ opacity: 0, scale: 0.94, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={SPRING_MODAL}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl p-6 bg-[#181B22] border border-white/10 shadow-2xl space-y-4"
           >

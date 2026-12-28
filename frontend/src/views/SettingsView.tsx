@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Copy, Download, RefreshCw, Save, Terminal, Wifi, XCircle } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { CheckCircle2, ChevronDown, Download, Play, RefreshCw, Save, Terminal, Wifi, XCircle } from 'lucide-react';
 import { AppAPI, hasWailsRuntime } from '../api';
 import type { AppSnapshot, DisplayInfo, SettingsDTO } from '../types';
+import { CopyMorphIcon, SPRING_MODAL, SPRING_SNAPPY, SPRING_TACTILE } from '../components/fx';
 import { CustomSelect, Field, SectionTitle, ToggleRow } from '../components/ui';
 
 interface SettingsViewProps {
@@ -14,6 +16,7 @@ interface SettingsViewProps {
   onCopyToken: () => void;
   onRegenerateToken: () => void;
   onToggleLogs: () => void;
+  onReplaySplash?: () => void;
   onInstallMoonlight: () => void;
   onInstallApollo: () => void;
   onInstallSunshine: () => void;
@@ -35,6 +38,7 @@ export function SettingsView({
   onCopyToken,
   onRegenerateToken,
   onToggleLogs,
+  onReplaySplash,
   onInstallMoonlight,
   onInstallApollo,
   onInstallSunshine,
@@ -42,6 +46,8 @@ export function SettingsView({
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [selectedDisplay, setSelectedDisplay] = useState('');
   const [hudVisible, setHudVisible] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [splashEnabled, setSplashEnabled] = useState(() => {
     try {
       return window.localStorage.getItem('warplink_skip_splash') !== '1';
@@ -49,6 +55,12 @@ export function SettingsView({
       return true;
     }
   });
+
+  const handleCopyTokenClick = () => {
+    onCopyToken();
+    setCopiedToken(true);
+    window.setTimeout(() => setCopiedToken(false), 1600);
+  };
 
   useEffect(() => {
     if (!hasWailsRuntime()) return;
@@ -101,19 +113,35 @@ export function SettingsView({
           checked={draft.echo_cancel_discord}
           onChange={(v) => setDraft({ ...draft, echo_cancel_discord: v })}
         />
-        <ToggleRow
-          label="Анимация логотипа при запуске (2.5с)"
-          desc="Плавный экран приветствия при старте WarpLink"
-          checked={splashEnabled}
-          onChange={(v) => {
-            setSplashEnabled(v);
-            try {
-              window.localStorage.setItem('warplink_skip_splash', v ? '0' : '1');
-            } catch {
-              /* ignore */
-            }
-          }}
-        />
+        <div className="flex items-center justify-between gap-4 py-3">
+          <div className="min-w-0 flex-1">
+            <ToggleRow
+              label="Анимация логотипа при запуске (2.5с)"
+              desc="Плавный экран приветствия при старте WarpLink"
+              checked={splashEnabled}
+              onChange={(v) => {
+                setSplashEnabled(v);
+                try {
+                  window.localStorage.setItem('warplink_skip_splash', v ? '0' : '1');
+                } catch {
+                  /* ignore */
+                }
+              }}
+            />
+          </div>
+          {onReplaySplash && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              transition={SPRING_TACTILE}
+              onClick={onReplaySplash}
+              className="btn-secondary h-9 px-3.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Посмотреть интро
+            </motion.button>
+          )}
+        </div>
       </div>
 
       {/* Stream Quality */}
@@ -121,26 +149,45 @@ export function SettingsView({
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="text-[16px] font-semibold text-white">Качество стрима</div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            {QUICK_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    stream: {
-                      ...draft.stream,
-                      resolution: p.resolution,
-                      fps: p.fps,
-                      bitrate_kbps: p.bitrate_kbps,
-                    },
-                  })
-                }
-                className="btn-secondary h-8 px-3 rounded-lg text-[12.5px] font-medium"
-              >
-                {p.label}
-              </button>
-            ))}
+            {QUICK_PRESETS.map((p) => {
+              const isActive =
+                draft.stream.resolution === p.resolution &&
+                draft.stream.fps === p.fps &&
+                draft.stream.bitrate_kbps === p.bitrate_kbps;
+              return (
+                <motion.button
+                  key={p.id}
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={SPRING_TACTILE}
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      stream: {
+                        ...draft.stream,
+                        resolution: p.resolution,
+                        fps: p.fps,
+                        bitrate_kbps: p.bitrate_kbps,
+                      },
+                    })
+                  }
+                  className={`relative h-8 px-3 rounded-lg text-[12.5px] font-medium border transition-colors ${
+                    isActive
+                      ? 'border-transparent text-white'
+                      : 'bg-white/[0.06] border-white/[0.09] text-[#F1F3F7] hover:bg-white/[0.12]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="settings-quality-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 rounded-lg bg-[#4C82FB]/22 border border-[#4C82FB]/50"
+                    />
+                  )}
+                  <span className="relative z-10">{p.label}</span>
+                </motion.button>
+              );
+            })}
           </div>
         </div>
 
@@ -340,98 +387,129 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Advanced Technical Details (tucked away cleanly!) */}
-      <details className="panel-card rounded-2xl p-5">
-        <summary className="cursor-pointer text-[14.5px] font-medium text-body hover:text-white select-none">
-          Расширенные параметры сети и отладка (для профи)
-        </summary>
-        <div className="mt-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Имя этого ПК">
-              <input
-                value={draft.device_name}
-                onChange={(e) => setDraft({ ...draft, device_name: e.target.value })}
-                className="w-full input-field h-10 rounded-xl px-3.5 text-[14px]"
-              />
-            </Field>
-            <Field label="Порт хоста Apollo (по умолчанию 48200)">
-              <input
-                type="number"
-                value={draft.host_base_port}
-                onChange={(e) => setDraft({ ...draft, host_base_port: Number(e.target.value) || 48200 })}
-                className="w-full input-field h-10 rounded-xl px-3.5 text-[14px] font-mono"
-              />
-            </Field>
-          </div>
-
-          <Field label="Адрес сервера сигналинга">
-            <div className="flex gap-2">
-              <input
-                value={draft.server_url}
-                onChange={(e) => setDraft({ ...draft, server_url: e.target.value })}
-                className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13.5px] font-mono"
-              />
-              <button
-                type="button"
-                disabled={busy === 'ping'}
-                onClick={onTestPing}
-                className="btn-secondary h-10 px-4 rounded-xl text-[13px] font-medium flex items-center gap-1.5"
-              >
-                <Wifi className="w-4 h-4" />
-                Пинг
-              </button>
-            </div>
-          </Field>
-
-          <Field label="Токен владельца (для связки своих ПК)">
-            <div className="flex gap-2">
-              <input
-                readOnly
-                value={draft.owner_token}
-                className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13px] font-mono text-mute"
-              />
-              <button
-                type="button"
-                onClick={onCopyToken}
-                className="btn-secondary h-10 px-3 rounded-xl"
-                title="Копировать"
-              >
-                <Copy className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={busy === 'regen'}
-                onClick={onRegenerateToken}
-                className="btn-secondary h-10 px-3 rounded-xl"
-                title="Сбросить токен"
-              >
-                <RefreshCw className={`w-4 h-4 ${busy === 'regen' ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          </Field>
-
-          <ToggleRow
-            label="Принудительный релей"
-            desc="Отключает P2P hole-punching и пускает трафик через сервер-релей"
-            checked={draft.prefer_relay}
-            onChange={(v) => setDraft({ ...draft, prefer_relay: v })}
+      {/* Advanced Technical Details (smooth accordion) */}
+      <div className="panel-card rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((v) => !v)}
+          className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left text-[14.5px] font-medium text-body hover:text-white transition-colors select-none"
+        >
+          <span>Расширенные параметры сети и отладка (для профи)</span>
+          <ChevronDown
+            className={`w-4 h-4 text-mute shrink-0 transition-transform duration-200 ${
+              advancedOpen ? 'rotate-180 text-[#4C82FB]' : ''
+            }`}
           />
+        </button>
 
-          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[12.5px] font-mono text-ash">
-            <span>
-              Узел: {snap.local_server.running ? snap.local_server.public_ip : 'выкл.'} • Паника: Ctrl+Alt+Z
-            </span>
-            <button
-              type="button"
-              onClick={onToggleLogs}
-              className="btn-secondary h-8 px-3 rounded-lg text-[12px] font-sans flex items-center gap-1.5"
+        <AnimatePresence initial={false}>
+          {advancedOpen && (
+            <motion.div
+              key="settings-advanced"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={SPRING_MODAL}
+              className="overflow-hidden"
             >
-              <Terminal className="w-3.5 h-3.5" />
-              Журнал событий
-            </button>
-          </div>
-        </div>
-      </details>
+              <div className="px-5 pb-5 pt-1 space-y-4 border-t border-white/[0.06]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3">
+                  <Field label="Имя этого ПК">
+                    <input
+                      value={draft.device_name}
+                      onChange={(e) => setDraft({ ...draft, device_name: e.target.value })}
+                      className="w-full input-field h-10 rounded-xl px-3.5 text-[14px]"
+                    />
+                  </Field>
+                  <Field label="Порт хоста Apollo (по умолчанию 48200)">
+                    <input
+                      type="number"
+                      value={draft.host_base_port}
+                      onChange={(e) => setDraft({ ...draft, host_base_port: Number(e.target.value) || 48200 })}
+                      className="w-full input-field h-10 rounded-xl px-3.5 text-[14px] font-mono"
+                    />
+                  </Field>
+                </div>
+
+                <Field label="Адрес сервера сигналинга">
+                  <div className="flex gap-2">
+                    <input
+                      value={draft.server_url}
+                      onChange={(e) => setDraft({ ...draft, server_url: e.target.value })}
+                      className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13.5px] font-mono"
+                    />
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      transition={SPRING_TACTILE}
+                      disabled={busy === 'ping'}
+                      onClick={onTestPing}
+                      className="btn-secondary h-10 px-4 rounded-xl text-[13px] font-medium flex items-center gap-1.5"
+                    >
+                      <Wifi className="w-4 h-4" />
+                      Пинг
+                    </motion.button>
+                  </div>
+                </Field>
+
+                <Field label="Токен владельца (для связки своих ПК)">
+                  <div className="flex gap-2">
+                    <input
+                      readOnly
+                      value={draft.owner_token}
+                      className="flex-1 input-field h-10 rounded-xl px-3.5 text-[13px] font-mono text-mute"
+                    />
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.94 }}
+                      transition={SPRING_TACTILE}
+                      onClick={handleCopyTokenClick}
+                      className="btn-secondary h-10 px-3 rounded-xl inline-flex items-center justify-center"
+                      title={copiedToken ? 'Скопировано' : 'Копировать'}
+                    >
+                      <CopyMorphIcon copied={copiedToken} />
+                    </motion.button>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.94 }}
+                      transition={SPRING_TACTILE}
+                      disabled={busy === 'regen'}
+                      onClick={onRegenerateToken}
+                      className="btn-secondary h-10 px-3 rounded-xl"
+                      title="Сбросить токен"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${busy === 'regen' ? 'animate-spin' : ''}`} />
+                    </motion.button>
+                  </div>
+                </Field>
+
+                <ToggleRow
+                  label="Принудительный релей"
+                  desc="Отключает P2P hole-punching и пускает трафик через сервер-релей"
+                  checked={draft.prefer_relay}
+                  onChange={(v) => setDraft({ ...draft, prefer_relay: v })}
+                />
+
+                <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[12.5px] font-mono text-ash">
+                  <span>
+                    Узел: {snap.local_server.running ? snap.local_server.public_ip : 'выкл.'} • Паника: Ctrl+Alt+Z
+                  </span>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={SPRING_TACTILE}
+                    onClick={onToggleLogs}
+                    className="btn-secondary h-8 px-3 rounded-lg text-[12px] font-sans flex items-center gap-1.5"
+                  >
+                    <Terminal className="w-3.5 h-3.5" />
+                    Журнал событий
+                  </motion.button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

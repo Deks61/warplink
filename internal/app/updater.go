@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.2".
-var AppVersion = "v0.12.2"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.3".
+var AppVersion = "v0.12.3"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,16 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.12.3",
+		Title:       "Кинематографичный запуск и живые микроанимации интерфейса",
+		PublishedAt: "2026-12-28",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.12.3",
+		Notes: "- Новый запуск WarpLink (2.5с): оптические кольца, 3-слойная отрисовка логотипа с бегущей искрой, блик, сонар-импульс, кинетическое проявление букв, GPU-прогрессбар и плавный FLIP-перелёт логотипа в заголовок\n" +
+			"- Кнопка «Посмотреть интро» в Настройках для мгновенного предпросмотра запуска\n" +
+			"- Живые микроанимации по всему приложению: скользящая плашка и акцент-рельс в сайдбаре, направленные переходы вкладок, спотлайт за курсором и зум на карточках 16:9\n" +
+			"- Физические пружинящие тумблеры, морф иконок копирования (Copy → Check), плавные модальные окна, аккордеон настроек, каскад диагностики и полоска таймера у тостов",
+	},
 	{
 		Version:     "v0.12.2",
 		Title:       "Детектор утечки звука Discord в стрим",

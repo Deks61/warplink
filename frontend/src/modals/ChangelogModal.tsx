@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpCircle, ExternalLink, RefreshCw, WifiOff, X } from 'lucide-react';
 import { AppAPI } from '../api';
 import type { ChangelogResponse, UpdateInfo } from '../types';
+import { SPRING_GENTLE, SPRING_MODAL } from '../components/fx';
 
 interface ChangelogModalProps {
   open: boolean;
@@ -92,10 +93,10 @@ export function ChangelogModal({
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-5"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            initial={{ opacity: 0, scale: 0.94, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={SPRING_MODAL}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-2xl max-h-[82vh] rounded-2xl bg-[#181B22] border border-white/10 shadow-2xl flex flex-col overflow-hidden"
           >
@@ -146,9 +147,12 @@ export function ChangelogModal({
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {data?.releases.map((rel) => (
-                <div
+              {data?.releases.map((rel, idx) => (
+                <motion.div
                   key={rel.version}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ ...SPRING_GENTLE, delay: Math.min(idx * 0.04, 0.2) }}
                   className={`rounded-xl p-4 border ${
                     rel.is_current
                       ? 'bg-[#4C82FB]/[0.08] border-[#4C82FB]/35'
@@ -182,7 +186,7 @@ export function ChangelogModal({
                     )}
                   </div>
                   {renderNotes(rel.notes)}
-                </div>
+                </motion.div>
               ))}
             </div>
           </motion.div>

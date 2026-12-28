@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, ChevronDown } from 'lucide-react';
+import { SPRING_MODAL, SPRING_TACTILE } from '../fx';
 
 export interface SelectOption<T extends string | number> {
   value: T;
@@ -66,11 +67,11 @@ export function CustomSelect<T extends string | number>({
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.13 }}
-            className="absolute z-50 left-0 right-0 mt-1.5 rounded-xl bg-[#1C2029] border border-white/[0.12] shadow-2xl p-1 max-h-60 overflow-y-auto"
+            initial={{ opacity: 0, y: -6, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={SPRING_MODAL}
+            className="origin-top absolute z-50 left-0 right-0 mt-1.5 rounded-xl bg-[#1C2029] border border-white/[0.12] shadow-2xl p-1 max-h-60 overflow-y-auto"
           >
             {options.map((opt) => {
               const isSelected = opt.value === value;
@@ -92,7 +93,16 @@ export function CustomSelect<T extends string | number>({
                     <div className="truncate">{opt.label}</div>
                     {opt.hint && <div className="text-[12px] text-ash truncate">{opt.hint}</div>}
                   </div>
-                  {isSelected && <Check className="w-4 h-4 text-accent shrink-0" />}
+                  {isSelected && (
+                    <motion.span
+                      initial={{ scale: 0.4, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={SPRING_TACTILE}
+                      className="inline-flex shrink-0"
+                    >
+                      <Check className="w-4 h-4 text-accent" />
+                    </motion.span>
+                  )}
                 </button>
               );
             })}

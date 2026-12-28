@@ -1,5 +1,7 @@
-import { type ReactNode } from 'react';
+import { type MouseEvent, type ReactNode } from 'react';
+import { motion } from 'motion/react';
 import { Monitor } from 'lucide-react';
+import { SPRING_GENTLE } from '../fx';
 import { Avatar } from './Avatar';
 
 interface ComputerCardProps {
@@ -15,13 +17,15 @@ interface ComputerCardProps {
   previewVariant?: 'self' | 'friend' | 'alt' | 'offline';
   privacyHidden?: boolean;
   offlineHint?: string;
+  index?: number;
   action: ReactNode;
   footerExtra?: ReactNode;
 }
 
 /**
  * Parsec + NVIDIA App-grade 16:9 Computer Card:
- * - Real 16:9 desktop JPEG preview (or refined desktop illustration fallback)
+ * - Real 16:9 desktop JPEG preview with subtle 1.03x hover zoom
+ * - Zero-rerender Luma cursor spotlight driven by CSS variables (--mx / --my)
  * - Clean top status & GPU/resolution pills (no raw IPs or ports)
  * - Bottom soft vignette with circular avatar, PC name (16px) and primary CTA
  */
@@ -38,6 +42,7 @@ export function ComputerCard({
   previewVariant = 'self',
   privacyHidden = false,
   offlineHint,
+  index = 0,
   action,
   footerExtra,
 }: ComputerCardProps) {
@@ -50,15 +55,28 @@ export function ComputerCard({
       ? 'preview-desktop-alt'
       : 'preview-desktop-self';
 
+  const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  };
+
   return (
-    <div className={`pc-card rounded-2xl overflow-hidden flex flex-col ${!online ? 'opacity-75' : ''}`}>
+    <motion.div
+      layout
+      onMouseMove={handleMouseMove}
+      initial={{ opacity: 0, y: 14, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ ...SPRING_GENTLE, delay: Math.min(index * 0.06, 0.24) }}
+      className={`pc-card rounded-2xl overflow-hidden flex flex-col ${!online ? 'opacity-75' : ''}`}
+    >
       <div className={`relative aspect-video w-full ${bgClass} overflow-hidden`}>
         {/* Live 16:9 screen JPEG preview */}
         {previewUrl && online && (
           <img
             src={previewUrl}
             alt={title}
-            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-300"
+            className="pc-card-img absolute inset-0 w-full h-full object-cover"
           />
         )}
 
@@ -97,7 +115,7 @@ export function ComputerCard({
         <div className="relative z-10 p-4 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-medium bg-[#0E1014]/78 backdrop-blur-md border border-white/10 text-[#EAECEF]">
             <span
-              className="w-2 h-2 rounded-full shrink-0"
+              className={`w-2 h-2 rounded-full shrink-0 ${live ? 'wl-pulse-ring' : ''}`}
               style={{
                 backgroundColor: live ? '#E5484D' : online ? '#3BA55D' : '#5D6475',
               }}
@@ -137,6 +155,6 @@ export function ComputerCard({
           {footerExtra}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }
