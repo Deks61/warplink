@@ -347,7 +347,7 @@ export default function App() {
     }
   };
 
-  const currentVersion = updateInfo?.current_version || 'v0.12.3';
+  const currentVersion = updateInfo?.current_version || 'v0.12.4';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -361,7 +361,7 @@ export default function App() {
               ) : (
                 <motion.div
                   layoutId="warplink-brand-logo"
-                  transition={SPRING_GENTLE}
+                  transition={{ type: 'spring', stiffness: 360, damping: 26, mass: 0.8 }}
                   className="shrink-0"
                 >
                   <WarpLinkLogo size={22} />

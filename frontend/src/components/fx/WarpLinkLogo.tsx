@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import { motion } from 'motion/react';
-import { EASE_SMOOTH, SPRING_GENTLE, SPRING_TACTILE } from './motionTokens';
+import { EASE_OUT_EXPO, EASE_SMOOTH } from './motionTokens';
 
 interface WarpLinkLogoProps {
   size?: number;
@@ -10,7 +10,7 @@ interface WarpLinkLogoProps {
 
 /**
  * Clean flat vector WarpLink monogram (matches v0.9.0 desktop aesthetic).
- * When animated={true}, runs a 3-layer spark-traced monogram entrance with border trace & glass sheen.
+ * When animated={true}, plays a fast, punchy ~0.75s entrance with hopping nexus dot & sheen.
  */
 export function WarpLinkLogo({ size = 24, animated = false, className = '' }: WarpLinkLogoProps) {
   const uid = useId().replace(/:/g, '');
@@ -38,9 +38,9 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
           <stop offset="100%" stopColor="#141822" />
         </radialGradient>
         <linearGradient id={borderGradId} x1="4" y1="4" x2="96" y2="96" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6CA0FF" stopOpacity="0.65" />
-          <stop offset="50%" stopColor="#4C82FB" stopOpacity="0.28" />
-          <stop offset="100%" stopColor="#3366E6" stopOpacity="0.55" />
+          <stop offset="0%" stopColor="#6CA0FF" stopOpacity="0.72" />
+          <stop offset="50%" stopColor="#4C82FB" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="#3366E6" stopOpacity="0.62" />
         </linearGradient>
         <linearGradient id={wGradId} x1="22" y1="30" x2="78" y2="72" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#6CA0FF" />
@@ -50,12 +50,7 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
       </defs>
 
       {animated ? (
-        <motion.g
-          initial={{ scale: 0.76, rotate: -5, opacity: 0 }}
-          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-          transition={SPRING_GENTLE}
-          style={{ transformOrigin: '50px 50px' }}
-        >
+        <g>
           {/* Ambient radial squircle body */}
           <rect
             x="4"
@@ -68,7 +63,7 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
             strokeWidth="2"
           />
 
-          {/* Traced hairline gradient border */}
+          {/* Fast traced gradient border */}
           <motion.rect
             x="4"
             y="4"
@@ -77,20 +72,20 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
             rx="24"
             fill="none"
             stroke={`url(#${borderGradId})`}
-            strokeWidth="2.5"
+            strokeWidth="2.6"
             initial={{ pathLength: 0, opacity: 0 }}
             animate={{ pathLength: 1, opacity: 1 }}
             transition={{
-              pathLength: { duration: 0.65, ease: EASE_SMOOTH },
-              opacity: { duration: 0.2 },
+              pathLength: { duration: 0.38, ease: EASE_SMOOTH },
+              opacity: { duration: 0.14 },
             }}
           />
 
-          {/* Layer 1: soft under-glow stroke */}
+          {/* Layer 1: punchy under-glow stroke */}
           <motion.path
             d={wPath}
             stroke="#4C82FB"
-            strokeOpacity={0.35}
+            strokeOpacity={0.42}
             strokeWidth="17"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -98,8 +93,8 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
             initial={{ pathLength: 0, opacity: 0 }}
             animate={{ pathLength: 1, opacity: 1 }}
             transition={{
-              pathLength: { duration: 0.85, delay: 0.16, ease: EASE_SMOOTH },
-              opacity: { duration: 0.22, delay: 0.16 },
+              pathLength: { duration: 0.38, delay: 0.05, ease: EASE_OUT_EXPO },
+              opacity: { duration: 0.12, delay: 0.05 },
             }}
           />
 
@@ -113,66 +108,76 @@ export function WarpLinkLogo({ size = 24, animated = false, className = '' }: Wa
             initial={{ pathLength: 0, opacity: 0 }}
             animate={{ pathLength: 1, opacity: 1 }}
             transition={{
-              pathLength: { duration: 0.85, delay: 0.16, ease: EASE_SMOOTH },
-              opacity: { duration: 0.14, delay: 0.16 },
+              pathLength: { duration: 0.38, delay: 0.05, ease: EASE_OUT_EXPO },
+              opacity: { duration: 0.1, delay: 0.05 },
             }}
           />
 
-          {/* Layer 3: traveling specular energy spark along the W */}
+          {/* Layer 3: fast bright kinetic spark streak */}
           <motion.path
             d={wPath}
-            stroke="#DCE9FF"
-            strokeWidth="6"
+            stroke="#E8F1FF"
+            strokeWidth="6.5"
             strokeLinecap="round"
             strokeLinejoin="round"
-            initial={{ pathLength: 0.22, pathOffset: 0, opacity: 0 }}
+            initial={{ pathLength: 0.28, pathOffset: 0, opacity: 0 }}
             animate={{ pathOffset: [0, 1], opacity: [0, 1, 1, 0] }}
             transition={{
-              pathOffset: { duration: 0.9, delay: 0.18, ease: EASE_SMOOTH },
-              opacity: { duration: 0.9, delay: 0.18, times: [0, 0.12, 0.78, 1] },
+              pathOffset: { duration: 0.42, delay: 0.06, ease: EASE_OUT_EXPO },
+              opacity: { duration: 0.42, delay: 0.06, times: [0, 0.14, 0.72, 1] },
             }}
           />
 
-          {/* Nexus dot with spring overshoot + soft outer halo */}
+          {/* Outer impact halo ring when nexus dot pops */}
           <motion.circle
             cx="50"
             cy="30"
-            r="7.5"
-            fill="#4C82FB"
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: [0, 1.5, 2], opacity: [0, 0.45, 0] }}
-            transition={{ duration: 0.65, delay: 0.95, ease: EASE_SMOOTH }}
+            r="8"
+            fill="none"
+            stroke="#7EB0FF"
+            strokeWidth="2.2"
+            initial={{ scale: 0.4, opacity: 0 }}
+            animate={{ scale: [0.4, 2.1], opacity: [0, 0.55, 0] }}
+            transition={{ duration: 0.45, delay: 0.36, ease: EASE_OUT_EXPO }}
             style={{ transformOrigin: '50px 30px' }}
           />
+
+          {/* Playful hopping nexus dot */}
           <motion.circle
             cx="50"
             cy="30"
-            r="4.3"
+            r="4.5"
             fill="#F2F4F8"
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: [0, 1.45, 1], opacity: 1 }}
+            initial={{ y: 16, scale: 0, opacity: 0 }}
+            animate={{
+              y: [16, -7, 1, 0],
+              scale: [0, 1.55, 0.88, 1],
+              opacity: 1,
+            }}
             transition={{
-              scale: { delay: 0.95, ...SPRING_TACTILE },
-              opacity: { duration: 0.15, delay: 0.95 },
+              duration: 0.44,
+              delay: 0.32,
+              times: [0, 0.48, 0.78, 1],
+              ease: EASE_OUT_EXPO,
             }}
             style={{ transformOrigin: '50px 30px' }}
           />
 
-          {/* Single diagonal specular glass sheen sweep */}
+          {/* Fast diagonal specular glass sheen sweep */}
           <g clipPath={`url(#${clipId})`}>
             <motion.rect
               x="0"
               y="-15"
               width="34"
               height="130"
-              fill="rgba(255,255,255,0.16)"
+              fill="rgba(255,255,255,0.18)"
               transform="skewX(-22)"
               initial={{ x: -110 }}
               animate={{ x: 140 }}
-              transition={{ duration: 0.65, delay: 1.05, ease: EASE_SMOOTH }}
+              transition={{ duration: 0.44, delay: 0.42, ease: EASE_SMOOTH }}
             />
           </g>
-        </motion.g>
+        </g>
       ) : (
         <>
           <rect

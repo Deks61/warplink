@@ -116,8 +116,8 @@ export function SettingsView({
         <div className="flex items-center justify-between gap-4 py-3">
           <div className="min-w-0 flex-1">
             <ToggleRow
-              label="Анимация логотипа при запуске (2.5с)"
-              desc="Плавный экран приветствия при старте WarpLink"
+              label="Анимация при запуске"
+              desc="Энергичный морф-запуск логотипа при старте WarpLink"
               checked={splashEnabled}
               onChange={(v) => {
                 setSplashEnabled(v);

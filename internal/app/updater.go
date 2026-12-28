@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.3".
-var AppVersion = "v0.12.3"
+// AppVersion can be overridden at build time via -ldflags "-X github.com/local/warplink/internal/app.AppVersion=v0.12.4".
+var AppVersion = "v0.12.4"
 
 const (
 	githubUpdateRepo     = "Deks61/warplink"
@@ -47,6 +47,13 @@ type ChangelogResponse struct {
 }
 
 var embeddedChangelog = []ReleaseEntry{
+	{
+		Version:     "v0.12.4",
+		Title:       "Новый игривый морф-запуск WarpLink",
+		PublishedAt: "2026-12-28",
+		ReleaseURL:  "https://github.com/Deks61/warplink/releases/tag/v0.12.4",
+		Notes: "- Полностью переработана анимация запуска (~1.65с, без колец и скучного прогрессбара): упругий squash-and-stretch дроп с микро-искрами, трансформация в логотип W с прыгающей точкой, выезд названия WarpLink (logo-to-wordmark) и перелёт логотипа прямо в заголовок",
+	},
 	{
 		Version:     "v0.12.3",
 		Title:       "Кинематографичный запуск и живые микроанимации интерфейса",
